@@ -1,0 +1,55 @@
+{
+  "name": "dtek-monitor",
+  "version": "1.2.0",
+  "description": "DTEK Monitor — монітор графіків відключень електроенергії ДТЕК (Windows 7 / 8 / 10 / 11)",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "node scripts/launch.js",
+    "test:parser": "node test/parser-unit.test.js",
+    "build": "electron-builder --win portable --x64",
+    "build:x86": "electron-builder --win portable --ia32",
+    "build:installer": "electron-builder --win nsis --x64"
+  },
+  "author": "weapon_smg1",
+  "copyright": "Copyright © 2026 weapon_smg1",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "22.3.27",
+    "electron-builder": "24.13.3"
+  },
+  "build": {
+    "appId": "ua.weapon_smg1.dtek-monitor",
+    "productName": "DTEK Monitor",
+    "copyright": "Copyright © 2026 weapon_smg1",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "publisherName": "weapon_smg1",
+      "icon": "assets/icon.ico",
+      "signAndEditExecutable": false,
+      "requestedExecutionLevel": "asInvoker"
+    },
+    "portable": {
+      "artifactName": "${productName}-1.2-${arch}-portable.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "${productName}-Setup-1.2-${arch}.${ext}"
+    }
+  }
+}

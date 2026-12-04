@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="uk" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; media-src 'self' data:;" />
+  <title>DTEK Monitor</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+            <path d="M13 2L4.5 13.5H11L10 22L19.5 10.5H13L13 2Z"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">DTEK Monitor</h1>
+          <p class="brand-subtitle" id="brand-subtitle">Монітор графіка погодинних відключень</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="btn-refresh" class="btn btn-primary" type="button">
+          <svg class="icon-refresh" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+            <polyline points="21 3 21 9 15 9"/>
+          </svg>
+          <span id="btn-refresh-text">Оновити</span>
+        </button>
+        <button id="btn-open-site" class="btn btn-secondary" type="button">
+          Сайт ДТЕК
+        </button>
+        <button id="btn-settings" class="btn btn-ghost" type="button">
+          Налаштування
+        </button>
+      </div>
+    </header>
+
+    <!-- Address & Queue Row -->
+    <section class="address-bar" aria-label="Address">
+      <div class="address-field">
+        <span class="field-label" id="lbl-addr-city">Нас. пункт</span>
+        <div class="field-box" id="addr-city">—</div>
+      </div>
+      <div class="address-field address-field-wide">
+        <span class="field-label" id="lbl-addr-street">Вулиця</span>
+        <div class="field-box" id="addr-street">—</div>
+      </div>
+      <div class="address-field address-field-small">
+        <span class="field-label" id="lbl-addr-house">Будинок</span>
+        <div class="field-box" id="addr-house">—</div>
+      </div>
+      <div class="address-field address-field-queue">
+        <span class="field-label" id="lbl-addr-queue">Група</span>
+        <div class="queue-badge" id="addr-queue">—</div>
+      </div>
+    </section>
+
+    <!-- Live Loader / Verification / Error Notice -->
+    <div id="sync-banner" class="sync-banner hidden" role="status">
+      <div class="spinner" id="sync-spinner"></div>
+      <span id="sync-message">Оновлення даних...</span>
+    </div>
+
+    <!-- Current Power Status Card -->
+    <section id="status-card" class="status-card status-neutral">
+      <div class="status-title" id="status-title">Очікування завантаження даних із сайту ДТЕК...</div>
+      <div class="status-details" id="status-details"></div>
+      <div class="status-footer-meta" id="status-meta"></div>
+    </section>
+
+    <!-- Warnings if any -->
+    <div id="warnings-box" class="warnings-box hidden"></div>
+
+    <!-- Schedule Card -->
+    <section class="schedule-card">
+      <div class="schedule-header">
+        <div class="schedule-header-left">
+          <h2 id="schedule-heading">Графік відключень:</h2>
+          <div id="group-switcher" class="group-switcher hidden" role="group" aria-label="Group display switcher"></div>
+        </div>
+        <div class="next-pill hidden" id="next-transition-pill"></div>
+      </div>
+
+      <!-- Day Tabs -->
+      <div id="day-tabs" class="day-tabs" role="tablist"></div>
+
+      <!-- Schedule Update Timestamp -->
+      <div class="schedule-meta" id="schedule-updated">
+        <span class="info-circle">i</span>
+        <span id="schedule-updated-text">Дата та час останнього оновлення інформації на графіку: —</span>
+      </div>
+
+      <!-- 24-Hour Table -->
+      <div class="table-wrap">
+        <table class="schedule-table" aria-label="Hourly outage schedule">
+          <thead>
+            <tr id="table-head-row">
+              <th class="col-label">Часові проміжки</th>
+            </tr>
+          </thead>
+          <tbody id="table-body">
+            <tr>
+              <td class="col-label-cell">—</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Legend -->
+      <div class="legend" aria-label="Legend">
+        <div class="legend-item">
+          <span class="legend-swatch swatch-yes"></span>
+          <span id="legend-yes">Світло є</span>
+        </div>
+        <div class="legend-item">
+          <span class="legend-swatch swatch-no">
+            <svg viewBox="0 0 24 24" width="14" height="14">
+              <path d="M13 2L6 13h5l-1 9 8-11h-5l0-9z" fill="currentColor"/>
+              <line x1="4" y1="4" x2="20" y2="20" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+            </svg>
+          </span>
+          <span id="legend-no">Світла немає</span>
+        </div>
+        <div class="legend-item">
+          <span class="legend-swatch swatch-first">
+            <svg viewBox="0 0 24 24" width="14" height="14">
+              <path d="M13 2L6 13h5l-1 9 8-11h-5l0-9z" fill="currentColor"/>
+              <path d="M13 2L13 11h5l-8 11 1-9" fill="#ffd500"/>
+            </svg>
+          </span>
+          <span id="legend-first">Світла не буде перші 30 хв.</span>
+        </div>
+        <div class="legend-item">
+          <span class="legend-swatch swatch-second">
+            <svg viewBox="0 0 24 24" width="14" height="14">
+              <path d="M13 2L6 13h5l-1 9 8-11h-5l0-9z" fill="currentColor"/>
+              <path d="M13 2L6 13h5l-1 9" fill="#ffd500"/>
+            </svg>
+          </span>
+          <span id="legend-second">Світла не буде другі 30 хв.</span>
+        </div>
+      </div>
+
+      <!-- Day Summary & Outage Intervals -->
+      <div class="summary-grid">
+        <div class="summary-panel">
+          <div class="summary-panel-title" id="summary-intervals-title">Періоди відключень за графіком</div>
+          <div id="intervals-list" class="intervals-list">
+            <span class="muted">Немає даних</span>
+          </div>
+        </div>
+        <div class="summary-panel summary-stats-panel">
+          <div class="summary-panel-title" id="summary-daily-title">Підсумок за добу</div>
+          <div class="stats-row">
+            <div class="stat-box stat-on">
+              <span class="stat-label" id="lbl-stat-on">Світло є</span>
+              <strong class="stat-value" id="stat-on-time">—</strong>
+            </div>
+            <div class="stat-box stat-off">
+              <span class="stat-label" id="lbl-stat-off">Світла немає</span>
+              <strong class="stat-value" id="stat-off-time">—</strong>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Footer -->
+    <footer class="footer">
+      <div id="footer-sync-info">Останнє опитування: —</div>
+      <div id="footer-platform-info">Автооновлення кожні 10 хв</div>
+    </footer>
+  </div>
+
+  <!-- Setup & Settings Modal -->
+  <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <div>
+          <h3 id="settings-title">Налаштування DTEK Monitor</h3>
+          <p id="settings-subtitle" class="modal-subtitle hidden"></p>
+        </div>
+        <button id="btn-close-modal" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
+
+      <!-- Modal Tabs: Settings / About -->
+      <div id="modal-tabs" class="modal-tabs" role="tablist">
+        <button id="tab-btn-settings" class="modal-tab active" type="button" role="tab" aria-selected="true">Налаштування</button>
+        <button id="tab-btn-about" class="modal-tab" type="button" role="tab" aria-selected="false">Про програму</button>
+      </div>
+
+      <form id="settings-form" class="modal-body" autocomplete="off">
+        <!-- Region -->
+        <div class="form-group">
+          <label for="input-region" id="lbl-input-region">Регіон ДТЕК</label>
+          <select id="input-region" class="form-select"></select>
+        </div>
+
+        <!-- Language & Theme Row -->
+        <div class="form-row">
+          <div class="form-group">
+            <label for="input-language" id="lbl-input-language">Мова інтерфейсу</label>
+            <select id="input-language" class="form-select">
+              <option value="uk">Українська</option>
+              <option value="en">English</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="input-theme" id="lbl-input-theme">Тема оформлення</label>
+            <select id="input-theme" class="form-select">
+              <option value="dark" id="opt-theme-dark">Темна</option>
+              <option value="light" id="opt-theme-light">Світла</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="dir-status" class="dir-status">
+          <div class="spinner spinner-sm" id="dir-spinner"></div>
+          <span id="dir-status-text">Завантаження підказок адрес із сайту ДТЕК...</span>
+          <button id="btn-retry-dir" class="btn-link hidden" type="button">Повторити</button>
+        </div>
+
+        <!-- City -->
+        <div class="form-group" id="city-field-group">
+          <label for="input-city" id="lbl-input-city">Введіть нас. пункт</label>
+          <div class="ac-wrap">
+            <input id="input-city" type="text" required placeholder="Почніть вводити назву населеного пункту" />
+            <span class="ac-chevron" aria-hidden="true">&#9662;</span>
+            <div id="ac-city-list" class="ac-dropdown hidden" role="listbox"></div>
+          </div>
+        </div>
+
+        <!-- Street -->
+        <div class="form-group">
+          <label for="input-street" id="lbl-input-street">Введіть вулицю</label>
+          <div class="ac-wrap">
+            <input id="input-street" type="text" required placeholder="Спочатку оберіть населений пункт" />
+            <span class="ac-chevron" aria-hidden="true">&#9662;</span>
+            <div id="ac-street-list" class="ac-dropdown hidden" role="listbox"></div>
+          </div>
+        </div>
+
+        <!-- House & Refresh -->
+        <div class="form-row">
+          <div class="form-group">
+            <label for="input-house" id="lbl-input-house">Номер будинку</label>
+            <div class="ac-wrap">
+              <input id="input-house" type="text" required placeholder="Оберіть будинок" />
+              <span class="ac-chevron" aria-hidden="true">&#9662;</span>
+              <div id="ac-house-list" class="ac-dropdown hidden" role="listbox"></div>
+            </div>
+            <div id="houses-hint" class="field-hint"></div>
+          </div>
+          <div class="form-group form-group-refresh">
+            <label for="input-refresh" id="lbl-input-refresh">Оновлення (хв)</label>
+            <input id="input-refresh" type="number" min="2" max="120" required value="10" />
+          </div>
+        </div>
+
+        <div id="detected-queue-box" class="detected-queue hidden">
+          <span id="lbl-detected-queue">Визначена група ДТЕК:</span> <strong id="detected-queue-label">—</strong>
+        </div>
+
+        <!-- Only visible when selected house has 2+ groups -->
+        <div id="multi-group-display-box" class="form-group hidden">
+          <label for="input-display-group-mode" id="lbl-display-group-mode">Відображення груп (за цією адресою їх кілька)</label>
+          <select id="input-display-group-mode" class="form-select"></select>
+        </div>
+
+        <!-- Windows Notifications, Tray & Autostart Settings -->
+        <div class="settings-section">
+          <div class="settings-section-title" id="lbl-section-system">Сповіщення Windows, трей та автозапуск</div>
+
+          <label class="toggle-row">
+            <input id="input-notify-enabled" type="checkbox" checked />
+            <span id="lbl-toggle-notify">Попереджати сповіщенням Windows перед відключенням світла</span>
+          </label>
+
+          <div id="notify-options-box" class="notify-options-box">
+            <div class="notify-lead-row">
+              <label for="input-notify-mins" id="lbl-notify-lead">За скільки хвилин:</label>
+              <div class="preset-chips">
+                <button type="button" class="chip-btn" data-mins="5">5</button>
+                <button type="button" class="chip-btn" data-mins="10">10</button>
+                <button type="button" class="chip-btn" data-mins="15">15</button>
+                <button type="button" class="chip-btn" data-mins="30">30</button>
+              </div>
+              <input id="input-notify-mins" class="notify-mins-input" type="number" min="1" max="180" value="10" />
+            </div>
+
+            <!-- Only visible when selected house has 2+ groups -->
+            <div id="multi-group-notify-box" class="notify-group-row hidden">
+              <label for="input-notify-group-mode" id="lbl-notify-group-mode">Сповіщення для груп:</label>
+              <select id="input-notify-group-mode" class="form-select form-select-sm"></select>
+            </div>
+
+            <label class="toggle-row toggle-row-sub">
+              <input id="input-sound-enabled" type="checkbox" checked />
+              <span id="lbl-toggle-sound">Звуковий сигнал при сповіщенні (необов’язково)</span>
+            </label>
+
+            <div id="sound-picker-row" class="sound-picker-row">
+              <span id="sound-file-label" class="sound-file-label">Стандартний сигнал</span>
+              <button id="btn-pick-sound" class="btn btn-secondary btn-xs" type="button">Обрати звук...</button>
+              <button id="btn-clear-sound" class="btn btn-ghost btn-xs hidden" type="button">Скинути</button>
+            </div>
+
+            <div class="test-notify-row">
+              <button id="btn-test-notify" class="btn btn-secondary btn-sm" type="button">
+                Тест сповіщення
+              </button>
+              <span id="test-notify-feedback" class="test-feedback"></span>
+            </div>
+          </div>
+
+          <!-- Separate Power-ON (restoration) notifications -->
+          <label class="toggle-row toggle-row-divider">
+            <input id="input-restore-notify-enabled" type="checkbox" />
+            <span id="lbl-toggle-restore-notify">Сповіщення Windows про увімкнення світла</span>
+          </label>
+
+          <div id="restore-notify-options-box" class="notify-options-box hidden">
+            <div class="notify-lead-row">
+              <label for="input-restore-notify-mins" id="lbl-restore-lead">За скільки хвилин (0 = в момент увімкнення):</label>
+              <div class="preset-chips">
+                <button type="button" class="chip-btn restore-chip-btn" data-mins="0" id="restore-chip-0">Вчасно (0)</button>
+                <button type="button" class="chip-btn restore-chip-btn" data-mins="5">5</button>
+                <button type="button" class="chip-btn restore-chip-btn" data-mins="10">10</button>
+                <button type="button" class="chip-btn restore-chip-btn" data-mins="15">15</button>
+                <button type="button" class="chip-btn restore-chip-btn" data-mins="30">30</button>
+              </div>
+              <input id="input-restore-notify-mins" class="notify-mins-input" type="number" min="0" max="180" value="10" />
+            </div>
+
+            <!-- Only visible when selected house has 2+ groups -->
+            <div id="multi-group-restore-notify-box" class="notify-group-row hidden">
+              <label for="input-restore-notify-group-mode" id="lbl-restore-notify-group-mode">Сповіщення про увімкнення для груп:</label>
+              <select id="input-restore-notify-group-mode" class="form-select form-select-sm"></select>
+            </div>
+
+            <label class="toggle-row toggle-row-sub">
+              <input id="input-restore-sound-enabled" type="checkbox" checked />
+              <span id="lbl-toggle-restore-sound">Окремий звук для увімкнення світла (необов’язково)</span>
+            </label>
+
+            <div id="restore-sound-picker-row" class="sound-picker-row">
+              <span id="restore-sound-file-label" class="sound-file-label">Стандартний сигнал (увімкнення)</span>
+              <button id="btn-pick-restore-sound" class="btn btn-secondary btn-xs" type="button">Обрати звук...</button>
+              <button id="btn-clear-restore-sound" class="btn btn-ghost btn-xs hidden" type="button">Скинути</button>
+            </div>
+
+            <div class="test-notify-row">
+              <button id="btn-test-restore-notify" class="btn btn-secondary btn-sm" type="button">
+                Тест увімкнення
+              </button>
+              <span id="test-restore-feedback" class="test-feedback"></span>
+            </div>
+          </div>
+
+          <label class="toggle-row toggle-row-tray">
+            <input id="input-minimize-tray" type="checkbox" checked />
+            <span id="lbl-toggle-tray">Після закриття вікна залишати програму в треї</span>
+          </label>
+
+          <label class="toggle-row toggle-row-sub">
+            <input id="input-autostart" type="checkbox" />
+            <span id="lbl-toggle-autostart">Запускати програму автоматично разом із Windows</span>
+          </label>
+        </div>
+
+        <div class="config-file-hint" id="config-file-hint">
+          Файл налаштувань: <code>dtek_monitor_settings.json</code>
+        </div>
+
+        <div class="modal-actions">
+          <div class="modal-actions-right modal-actions-full">
+            <button id="btn-cancel-modal" class="btn btn-secondary" type="button">Скасувати</button>
+            <button id="btn-save-settings" type="submit" class="btn btn-primary">Зберегти та показати графік</button>
+          </div>
+        </div>
+      </form>
+
+      <!-- About Tab Panel -->
+      <div id="about-panel" class="modal-body about-panel hidden">
+        <div class="about-hero">
+          <div class="about-logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="36" height="36" fill="currentColor">
+              <path d="M13 2L4.5 13.5H11L10 22L19.5 10.5H13L13 2Z"/>
+            </svg>
+          </div>
+          <div class="about-title-row">
+            <h4 class="about-app-name">DTEK Monitor</h4>
+            <span class="about-version-pill" id="about-version-pill">v1.2</span>
+          </div>
+          <div class="about-credits" id="about-credits">by weapon_smg1 &amp; Antigravity (Gemini)</div>
+        </div>
+
+        <div class="about-meta-list">
+          <div class="about-meta-row">
+            <span id="lbl-about-version">Версія</span>
+            <strong id="val-about-version">1.2</strong>
+          </div>
+          <div class="about-meta-row">
+            <span id="lbl-about-compat">Сумісність</span>
+            <strong id="val-about-compat">Windows 7 / 8 / 10 / 11</strong>
+          </div>
+        </div>
+
+        <div class="modal-actions">
+          <div class="modal-actions-right modal-actions-full">
+            <button id="btn-about-close" class="btn btn-primary" type="button">Закрити</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
