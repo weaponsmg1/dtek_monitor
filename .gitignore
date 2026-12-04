@@ -1,0 +1,46 @@
+# Visual Studio 2022 / C++ build artifacts
+.vs/
+C++/Dtek Monitor/.vs/
+C++/Dtek Monitor/x64/
+C++/Dtek Monitor/Win32/
+C++/Dtek Monitor/Debug/
+C++/Dtek Monitor/Release/
+C++/Dtek Monitor/Dtek Monitor/x64/
+C++/Dtek Monitor/Dtek Monitor/Win32/
+C++/Dtek Monitor/Dtek Monitor/Debug/
+C++/Dtek Monitor/Dtek Monitor/Release/
+*.user
+*.suo
+*.sln.docstates
+*.ipch
+*.pch
+*.obj
+*.o
+*.pdb
+*.ipdb
+*.iobj
+*.ilk
+*.idb
+*.tlog
+*.lastbuildstate
+*.res
+*.exe
+*.dll
+*.exp
+*.aps
+
+# Legacy Node.js folders if left on disk
+node_modules/
+dist/
+
+# Local user settings & runtime caches
+dtek_not.json
+dtek_monitor_settings.json
+*.log
+imgui.ini
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
