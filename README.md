@@ -6,9 +6,9 @@
 
 **English** | [Українська](README.uk.md)
 
-A lightweight native C++ Windows desktop app (Dear ImGui + DirectX 11 + WebView2) that fetches power outage schedules directly from DTEK websites and shows them in a clean window without needing a browser. Takes ~1 MB on disk and ~15–20 MB RAM when idle. Works on **Windows 7 / 8 / 10 / 11**.
+A lightweight Windows desktop app that fetches power outage schedules directly from DTEK websites and shows them in a clean window without needing a browser. Works on **Windows 7 / 8 / 10 / 11**.
 
-> Looking for the previous Electron / Node.js version? It is preserved in the [`node.js`](https://github.com/weaponsmg1/dtek_monitor/tree/node.js) branch.
+> Looking for the previous Node.js version? It is preserved in the [`node.js`](https://github.com/weaponsmg1/dtek_monitor/tree/node.js) branch.
 
 ![DTEK Monitor](assets/screenshots/main-dark.png)
 
@@ -22,7 +22,7 @@ Grab the portable `.exe` from [Releases](https://github.com/weaponsmg1/dtek_moni
 
 ## Features
 
-- Native C++17 app with static runtime (~1 MB single `.exe`, low memory footprint).
+- Tiny portable file (~1 MB) that uses very little memory in the background.
 - Works across all DTEK regions in Ukraine: Kyiv, Kyiv Oblast, Odesa, Dnipro, and Donetsk regions.
 - First-run address picker with live DTEK autocomplete (city, street, building) saved to `dtek_monitor_settings.json` next to the `.exe`.
 - If an address has two DTEK queues, you can view both or pick one — and configure notifications for either both or a single queue.
@@ -32,12 +32,4 @@ Grab the portable `.exe` from [Releases](https://github.com/weaponsmg1/dtek_moni
 
 ## Build from source
 
-Open `C++/Dtek Monitor/Dtek Monitor.sln` in **Visual Studio 2022** (Desktop development with C++ workload). All dependencies (`Dear ImGui`, `nlohmann/json`, `WebView2`) are bundled in `vendor/`.
-
-Build portable `.exe` (64-bit):
-
-- Select `Release | x64` and build -> `C++/Dtek Monitor/x64/Release/DTEK Monitor.exe`
-
-For 32-bit (x86):
-
-- Select `Release | x86` and build -> `C++/Dtek Monitor/Release/DTEK Monitor.exe`
+Open `C++/Dtek Monitor/Dtek Monitor.sln` in Visual Studio 2022, select `Release | x64` (or `Release | x86` for 32-bit), and click Build.
