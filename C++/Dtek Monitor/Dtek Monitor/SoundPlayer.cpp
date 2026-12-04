@@ -20,6 +20,12 @@ SoundPlayer::SoundPlayer()
 	restoreNotes.push_back(ChimeNote(0.12, 493.88, 4.6, 0.24));
 	restoreNotes.push_back(ChimeNote(0.24, 587.33, 3.8, 0.28));
 	buildWarmChimeWav(restoreNotes, 0.92, restoreChimeWav);
+
+	// Schedule change alert: soft informative 2-note interval (A4 -> C5)
+	std::vector<ChimeNote> changeNotes;
+	changeNotes.push_back(ChimeNote(0.00, 440.00, 5.4, 0.22));
+	changeNotes.push_back(ChimeNote(0.14, 523.25, 4.4, 0.26));
+	buildWarmChimeWav(changeNotes, 0.78, changeChimeWav);
 }
 
 void SoundPlayer::buildWarmChimeWav(const std::vector<ChimeNote>& notes, double totalDurationSec, std::vector<unsigned char>& outWav)
@@ -100,6 +106,11 @@ void SoundPlayer::buildWarmChimeWav(const std::vector<ChimeNote>& notes, double 
 
 void SoundPlayer::playAlert(bool isRestore, const std::string& customFilePathUtf8)
 {
+	playAlertKind(isRestore ? ALERT_RESTORE : ALERT_OUTAGE, customFilePathUtf8);
+}
+
+void SoundPlayer::playAlertKind(int alertKind, const std::string& customFilePathUtf8)
+{
 	if (!customFilePathUtf8.empty())
 	{
 		std::wstring wPath = ScheduleProcessor::utf8ToWide(customFilePathUtf8);
@@ -115,7 +126,9 @@ void SoundPlayer::playAlert(bool isRestore, const std::string& customFilePathUtf
 		}
 	}
 
-	const std::vector<unsigned char>& wav = isRestore ? restoreChimeWav : outageChimeWav;
+	const std::vector<unsigned char>& wav = (alertKind == ALERT_RESTORE)
+		? restoreChimeWav
+		: ((alertKind == ALERT_SCHEDULE_CHANGE) ? changeChimeWav : outageChimeWav);
 	if (!wav.empty())
 	{
 		PlaySoundW((LPCWSTR)wav.data(), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);

@@ -2,7 +2,9 @@
 #include "resource.h"
 #include "vendor/imgui/imgui.h"
 #include "vendor/imgui/imgui_impl_win32.h"
-#include "vendor/imgui/imgui_impl_dx11.h"
+#include "vendor/imgui/imgui_impl_dx9.h"
+#include "cstring"
+#include "vector"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
@@ -12,10 +14,12 @@ DtekApp::DtekApp()
 	hwnd = nullptr;
 	appIcon = nullptr;
 	singleInstanceMutex = nullptr;
+	d3d9 = nullptr;
 	d3dDevice = nullptr;
-	d3dContext = nullptr;
-	swapChain = nullptr;
-	mainRenderTargetView = nullptr;
+	std::memset(&d3dpp, 0, sizeof(d3dpp));
+	deviceLost = false;
+	pendingResizeW = 0;
+	pendingResizeH = 0;
 	hasConfig = false;
 	running = true;
 	isHiddenInTray = false;
@@ -26,6 +30,8 @@ DtekApp::DtekApp()
 	resumeRefreshAtTick = 0;
 	resumeRetryCount = 0;
 	taskbarCreatedMsg = 0;
+	pendingRebuildScale = 0.0f;
+	hasScheduleBaseline = false;
 }
 
 DtekApp::~DtekApp()
@@ -42,99 +48,78 @@ DtekApp::~DtekApp()
 
 bool DtekApp::createDeviceD3D()
 {
-	DXGI_SWAP_CHAIN_DESC sd = {};
-	sd.BufferCount = 2;
-	sd.BufferDesc.Width = 0;
-	sd.BufferDesc.Height = 0;
-	sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-	sd.BufferDesc.RefreshRate.Numerator = 60;
-	sd.BufferDesc.RefreshRate.Denominator = 1;
-	sd.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
-	sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-	sd.OutputWindow = hwnd;
-	sd.SampleDesc.Count = 1;
-	sd.SampleDesc.Quality = 0;
-	sd.Windowed = TRUE;
-	sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
-
-	UINT createFlags = 0;
-	D3D_FEATURE_LEVEL featureLevel;
-	const D3D_FEATURE_LEVEL levels[2] = { D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0 };
-
-	HRESULT res = D3D11CreateDeviceAndSwapChain(
-		nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, createFlags,
-		levels, 2, D3D11_SDK_VERSION,
-		&sd, &swapChain, &d3dDevice, &featureLevel, &d3dContext
-	);
-
-	// Fallback to WARP software renderer on legacy Windows 7 GPUs without DX11 hardware
-	if (res == DXGI_ERROR_UNSUPPORTED || FAILED(res))
-	{
-		res = D3D11CreateDeviceAndSwapChain(
-			nullptr, D3D_DRIVER_TYPE_WARP, nullptr, createFlags,
-			levels, 2, D3D11_SDK_VERSION,
-			&sd, &swapChain, &d3dDevice, &featureLevel, &d3dContext
-		);
-	}
-
-	if (FAILED(res))
+	d3d9 = Direct3DCreate9(D3D_SDK_VERSION);
+	if (!d3d9)
 	{
 		return false;
 	}
 
-	createRenderTarget();
+	std::memset(&d3dpp, 0, sizeof(d3dpp));
+	d3dpp.Windowed = TRUE;
+	d3dpp.SwapEffect = D3DSWAPEFFECT_DISCARD;
+	d3dpp.BackBufferFormat = D3DFMT_X8R8G8B8;
+	d3dpp.EnableAutoDepthStencil = TRUE;
+	d3dpp.AutoDepthStencilFormat = D3DFMT_D16;
+	d3dpp.PresentationInterval = D3DPRESENT_INTERVAL_ONE;
+
+	HRESULT hr = d3d9->CreateDevice(
+		D3DADAPTER_DEFAULT,
+		D3DDEVTYPE_HAL,
+		hwnd,
+		D3DCREATE_HARDWARE_VERTEXPROCESSING,
+		&d3dpp,
+		&d3dDevice
+	);
+	if (FAILED(hr))
+	{
+		hr = d3d9->CreateDevice(
+			D3DADAPTER_DEFAULT,
+			D3DDEVTYPE_HAL,
+			hwnd,
+			D3DCREATE_SOFTWARE_VERTEXPROCESSING,
+			&d3dpp,
+			&d3dDevice
+		);
+	}
+	if (FAILED(hr))
+	{
+		return false;
+	}
+	deviceLost = false;
 	return true;
-}
-
-void DtekApp::createRenderTarget()
-{
-	ID3D11Texture2D* backBuf = nullptr;
-	if (SUCCEEDED(swapChain->GetBuffer(0, IID_PPV_ARGS(&backBuf))) && backBuf)
-	{
-		d3dDevice->CreateRenderTargetView(backBuf, nullptr, &mainRenderTargetView);
-		backBuf->Release();
-	}
-}
-
-void DtekApp::cleanupRenderTarget()
-{
-	if (mainRenderTargetView)
-	{
-		mainRenderTargetView->Release();
-		mainRenderTargetView = nullptr;
-	}
 }
 
 void DtekApp::cleanupDeviceD3D()
 {
-	cleanupRenderTarget();
-	if (swapChain)
-	{
-		swapChain->Release();
-		swapChain = nullptr;
-	}
-	if (d3dContext)
-	{
-		d3dContext->Release();
-		d3dContext = nullptr;
-	}
 	if (d3dDevice)
 	{
 		d3dDevice->Release();
 		d3dDevice = nullptr;
 	}
+	if (d3d9)
+	{
+		d3d9->Release();
+		d3d9 = nullptr;
+	}
 }
 
-bool DtekApp::recreateDeviceD3D()
+void DtekApp::resetDevice()
 {
-	ImGui_ImplDX11_Shutdown();
-	cleanupDeviceD3D();
-	if (!createDeviceD3D())
+	if (!d3dDevice)
 	{
-		return false;
+		return;
 	}
-	ImGui_ImplDX11_Init(d3dDevice, d3dContext);
-	return true;
+	ImGui_ImplDX9_InvalidateDeviceObjects();
+	HRESULT hr = d3dDevice->Reset(&d3dpp);
+	if (hr == D3DERR_INVALIDCALL)
+	{
+		return;
+	}
+	if (SUCCEEDED(hr))
+	{
+		ImGui_ImplDX9_CreateDeviceObjects();
+		deviceLost = false;
+	}
 }
 
 float DtekApp::getWindowDpiScale() const
@@ -164,6 +149,199 @@ float DtekApp::getWindowDpiScale() const
 		}
 	}
 	return 1.0f;
+}
+
+float DtekApp::computeEffectiveScale(int scalePercent) const
+{
+	if (scalePercent >= 75 && scalePercent <= 200)
+	{
+		return (float)scalePercent / 100.0f;
+	}
+	return getWindowDpiScale();
+}
+
+void DtekApp::applyPendingScaleRebuild()
+{
+	if (pendingRebuildScale <= 0.0f)
+	{
+		return;
+	}
+	float newScale = pendingRebuildScale;
+	pendingRebuildScale = 0.0f;
+
+	ImGuiIO& io = ImGui::GetIO();
+	io.Fonts->Clear();
+	ui.initFonts(io, newScale);
+	ImGui_ImplDX9_InvalidateDeviceObjects();
+	ImGui_ImplDX9_CreateDeviceObjects();
+	ui.reapplyCurrentTheme();
+}
+
+std::string DtekApp::buildDaySignature(const DaySchedule& day) const
+{
+	std::string sig;
+	for (size_t g = 0; g < day.groupSchedules.size(); g++)
+	{
+		const GroupSchedule& gs = day.groupSchedules[g];
+		sig += gs.groupKey + ":";
+		for (size_t h = 0; h < gs.slots.size(); h++)
+		{
+			sig += gs.slots[h].state + ",";
+		}
+		sig += ";";
+	}
+	return sig;
+}
+
+std::string DtekApp::buildDayIntervalsSummary(const DaySchedule& day) const
+{
+	std::string out;
+	bool multi = (day.groupSchedules.size() > 1);
+	for (size_t g = 0; g < day.groupSchedules.size(); g++)
+	{
+		const GroupSchedule& gs = day.groupSchedules[g];
+		if (g > 0) out += "; ";
+		if (multi)
+		{
+			std::string shortG = gs.groupKey;
+			if (shortG.rfind("GPV", 0) == 0) shortG = shortG.substr(3);
+			out += "[" + shortG + "] ";
+		}
+		if (gs.outageIntervals.empty())
+		{
+			out += translator.get("notifChangeNoOutages");
+		}
+		else
+		{
+			for (size_t k = 0; k < gs.outageIntervals.size(); k++)
+			{
+				if (k > 0) out += ", ";
+				out += gs.outageIntervals[k].start + "-" + gs.outageIntervals[k].end;
+			}
+		}
+	}
+	return out.empty() ? std::string(translator.get("notifChangeNoOutages")) : out;
+}
+
+void DtekApp::recordScheduleBaseline(const ScheduleData& data)
+{
+	baselineTodayDate.clear();
+	baselineTodaySig.clear();
+	baselineTomorrowDate.clear();
+	baselineTomorrowSig.clear();
+
+	for (size_t i = 0; i < data.days.size(); i++)
+	{
+		if (data.days[i].isToday)
+		{
+			baselineTodayDate = data.days[i].isoDate;
+			baselineTodaySig = buildDaySignature(data.days[i]);
+		}
+		else if (data.days[i].isTomorrow)
+		{
+			baselineTomorrowDate = data.days[i].isoDate;
+			baselineTomorrowSig = buildDaySignature(data.days[i]);
+		}
+	}
+	hasScheduleBaseline = !baselineTodayDate.empty();
+}
+
+void DtekApp::checkScheduleChanges(const ScheduleData& newData)
+{
+	if (!newData.ok || newData.days.empty())
+	{
+		return;
+	}
+	if (!hasScheduleBaseline)
+	{
+		recordScheduleBaseline(newData);
+		return;
+	}
+
+	const DaySchedule* curToday = nullptr;
+	const DaySchedule* curTomorrow = nullptr;
+	for (size_t i = 0; i < newData.days.size(); i++)
+	{
+		if (newData.days[i].isToday) curToday = &newData.days[i];
+		else if (newData.days[i].isTomorrow) curTomorrow = &newData.days[i];
+	}
+
+	bool todayChanged = false;
+	bool tomorrowNew = false;
+	bool tomorrowChanged = false;
+
+	if (curToday)
+	{
+		std::string newTodaySig = buildDaySignature(*curToday);
+		if (curToday->isoDate == baselineTodayDate)
+		{
+			if (newTodaySig != baselineTodaySig)
+			{
+				todayChanged = true;
+			}
+		}
+		else if (curToday->isoDate == baselineTomorrowDate && !baselineTomorrowSig.empty())
+		{
+			// Midnight rolled over: compare new today against yesterday's known tomorrow
+			if (newTodaySig != baselineTomorrowSig)
+			{
+				todayChanged = true;
+			}
+		}
+	}
+
+	if (curTomorrow)
+	{
+		std::string newTomSig = buildDaySignature(*curTomorrow);
+		if (curTomorrow->isoDate == baselineTomorrowDate)
+		{
+			if (!baselineTomorrowSig.empty() && newTomSig != baselineTomorrowSig)
+			{
+				tomorrowChanged = true;
+			}
+		}
+		else if (!newTomSig.empty())
+		{
+			tomorrowNew = true;
+		}
+	}
+
+	recordScheduleBaseline(newData);
+
+	if (!settings.scheduleChangeNotifyEnabled)
+	{
+		return;
+	}
+
+	std::string addr;
+	if (!settings.city.empty()) addr += settings.city;
+	if (!settings.street.empty()) addr += (addr.empty() ? "" : ", ") + settings.street;
+	if (!settings.house.empty()) addr += (addr.empty() ? "" : ", ") + settings.house;
+	if (addr.empty()) addr = translator.get("notifYourAddress");
+
+	if (todayChanged && curToday)
+	{
+		std::map<std::string, std::string> vars;
+		vars["addr"] = addr;
+		vars["intervals"] = buildDayIntervalsSummary(*curToday);
+		if (settings.scheduleChangeSoundEnabled)
+		{
+			soundPlayer.playAlertKind(SoundPlayer::ALERT_SCHEDULE_CHANGE, settings.scheduleChangeSoundFile);
+		}
+		trayMgr.showBalloon(translator.get("notifChangeTodayTitle"), translator.format("notifChangeTodayBody", vars));
+	}
+	else if ((tomorrowNew || tomorrowChanged) && curTomorrow)
+	{
+		std::map<std::string, std::string> vars;
+		vars["addr"] = addr;
+		vars["intervals"] = buildDayIntervalsSummary(*curTomorrow);
+		if (settings.scheduleChangeSoundEnabled)
+		{
+			soundPlayer.playAlertKind(SoundPlayer::ALERT_SCHEDULE_CHANGE, settings.scheduleChangeSoundFile);
+		}
+		const char* bodyKey = tomorrowNew ? "notifChangeTomorrowNewBody" : "notifChangeTomorrowUpdatedBody";
+		trayMgr.showBalloon(translator.get("notifChangeTomorrowTitle"), translator.format(bodyKey, vars));
+	}
 }
 
 void DtekApp::showAndFocusWindow()
@@ -268,7 +446,7 @@ void DtekApp::updateTrayTooltip()
 	trayMgr.setTooltip("DTEK Monitor - " + statusStr + " | " + gText);
 }
 
-void DtekApp::sendTestNotification(bool isRestore, const AppSettings& previewCfg)
+void DtekApp::sendTestNotification(int alertKind, const AppSettings& previewCfg)
 {
 	Translator tempTr;
 	tempTr.setLanguage(previewCfg.language);
@@ -282,7 +460,7 @@ void DtekApp::sendTestNotification(bool isRestore, const AppSettings& previewCfg
 	std::map<std::string, std::string> vars;
 	vars["addr"] = addr;
 
-	if (isRestore)
+	if (alertKind == SoundPlayer::ALERT_RESTORE)
 	{
 		int mins = previewCfg.restoreNotifyMinutesBefore;
 		vars["mins"] = std::to_string(mins);
@@ -291,9 +469,18 @@ void DtekApp::sendTestNotification(bool isRestore, const AppSettings& previewCfg
 			: tempTr.format("notifRestoreTestBody", vars);
 		if (previewCfg.restoreNotifySoundEnabled)
 		{
-			soundPlayer.playAlert(true, previewCfg.restoreNotifySoundFile);
+			soundPlayer.playAlertKind(SoundPlayer::ALERT_RESTORE, previewCfg.restoreNotifySoundFile);
 		}
 		trayMgr.showBalloon(tempTr.get("notifRestoreTestTitle"), body);
+	}
+	else if (alertKind == SoundPlayer::ALERT_SCHEDULE_CHANGE)
+	{
+		std::string body = tempTr.format("notifChangeTestBody", vars);
+		if (previewCfg.scheduleChangeSoundEnabled)
+		{
+			soundPlayer.playAlertKind(SoundPlayer::ALERT_SCHEDULE_CHANGE, previewCfg.scheduleChangeSoundFile);
+		}
+		trayMgr.showBalloon(tempTr.get("notifChangeTodayTitle"), body);
 	}
 	else
 	{
@@ -301,7 +488,7 @@ void DtekApp::sendTestNotification(bool isRestore, const AppSettings& previewCfg
 		std::string body = tempTr.format("notifTestBody", vars);
 		if (previewCfg.notifySoundEnabled)
 		{
-			soundPlayer.playAlert(false, previewCfg.notifySoundFile);
+			soundPlayer.playAlertKind(SoundPlayer::ALERT_OUTAGE, previewCfg.notifySoundFile);
 		}
 		trayMgr.showBalloon(tempTr.get("notifTestTitle"), body);
 	}
@@ -465,6 +652,7 @@ void DtekApp::setupCallbacks()
 			ui.onScheduleRefreshed(scheduleData);
 			ui.setSyncStatus("ready", "");
 			updateTrayTooltip();
+			checkScheduleChanges(scheduleData);
 			checkNotifications();
 		}
 		else if (!err.empty())
@@ -508,10 +696,15 @@ void DtekApp::setupCallbacks()
 
 	uiCallbacks.onSaveSettings = [this](const AppSettings& newCfg, bool addrChanged)
 	{
+		int prevScale = settings.uiScalePercent;
 		settings = newCfg;
 		hasConfig = settings.isComplete();
 		translator.setLanguage(settings.language);
 		ui.applyTheme(settings.theme);
+		if (settings.uiScalePercent != prevScale)
+		{
+			pendingRebuildScale = computeEffectiveScale(settings.uiScalePercent);
+		}
 		settingsMgr.saveSettings(settings);
 		ui.setConfigPathDisplay(settingsMgr.getConfigPathUtf8());
 		notifiedEventKeys.clear();
@@ -520,6 +713,11 @@ void DtekApp::setupCallbacks()
 		{
 			scheduleData = ScheduleData();
 			lastRawJson.clear();
+			hasScheduleBaseline = false;
+			baselineTodayDate.clear();
+			baselineTodaySig.clear();
+			baselineTomorrowDate.clear();
+			baselineTomorrowSig.clear();
 		}
 		if (hasConfig)
 		{
@@ -558,14 +756,19 @@ void DtekApp::setupCallbacks()
 		return SoundPlayer::openSoundFileDialog(hwnd, lang);
 	};
 
-	uiCallbacks.onTestNotification = [this](bool isRestore, const AppSettings& previewCfg)
+	uiCallbacks.onTestNotification = [this](int alertKind, const AppSettings& previewCfg)
 	{
-		sendTestNotification(isRestore, previewCfg);
+		sendTestNotification(alertKind, previewCfg);
 	};
 
 	uiCallbacks.onModalOpenChanged = [this](bool opened)
 	{
 		fetcher.setKeepAlive(opened);
+	};
+
+	uiCallbacks.onUiScalePreview = [this](int scalePercent)
+	{
+		pendingRebuildScale = computeEffectiveScale(scalePercent);
 	};
 }
 
@@ -600,13 +803,35 @@ LRESULT CALLBACK DtekApp::mainWndProc(HWND hWnd, UINT msg, WPARAM wp, LPARAM lp)
 		}
 		return TRUE;
 	}
+	case 0x02E0: // WM_DPICHANGED
+	{
+		if (self->settings.uiScalePercent == 0)
+		{
+			UINT newDpi = HIWORD(wp);
+			if (newDpi >= 96 && newDpi <= 384)
+			{
+				self->pendingRebuildScale = (float)newDpi / 96.0f;
+			}
+		}
+		RECT* suggested = (RECT*)lp;
+		if (suggested)
+		{
+			SetWindowPos(
+				hWnd, nullptr,
+				suggested->left, suggested->top,
+				suggested->right - suggested->left,
+				suggested->bottom - suggested->top,
+				SWP_NOZORDER | SWP_NOACTIVATE
+			);
+		}
+		return 0;
+	}
 	case WM_SIZE:
 	{
-		if (self->d3dDevice && wp != SIZE_MINIMIZED)
+		if (wp != SIZE_MINIMIZED)
 		{
-			self->cleanupRenderTarget();
-			self->swapChain->ResizeBuffers(0, (UINT)LOWORD(lp), (UINT)HIWORD(lp), DXGI_FORMAT_UNKNOWN, 0);
-			self->createRenderTarget();
+			self->pendingResizeW = (UINT)LOWORD(lp);
+			self->pendingResizeH = (UINT)HIWORD(lp);
 		}
 		return 0;
 	}
@@ -691,26 +916,69 @@ LRESULT CALLBACK DtekApp::mainWndProc(HWND hWnd, UINT msg, WPARAM wp, LPARAM lp)
 
 void DtekApp::renderFrame()
 {
-	ImGui_ImplDX11_NewFrame();
+	if (!d3dDevice)
+	{
+		return;
+	}
+	if (deviceLost)
+	{
+		HRESULT hr = d3dDevice->TestCooperativeLevel();
+		if (hr == D3DERR_DEVICELOST)
+		{
+			Sleep(50);
+			return;
+		}
+		if (hr == D3DERR_DEVICENOTRESET)
+		{
+			resetDevice();
+		}
+		if (deviceLost)
+		{
+			return;
+		}
+	}
+	if (pendingResizeW != 0 && pendingResizeH != 0)
+	{
+		d3dpp.BackBufferWidth = pendingResizeW;
+		d3dpp.BackBufferHeight = pendingResizeH;
+		pendingResizeW = 0;
+		pendingResizeH = 0;
+		resetDevice();
+	}
+	if (pendingRebuildScale > 0.0f)
+	{
+		applyPendingScaleRebuild();
+	}
+
+	ImGui_ImplDX9_NewFrame();
 	ImGui_ImplWin32_NewFrame();
 	ImGui::NewFrame();
 
 	ui.render(settings, scheduleData, translator, fetcher.isBusy(), hasConfig, uiCallbacks);
 
-	ImGui::Render();
+	ImGui::EndFrame();
+	d3dDevice->SetRenderState(D3DRS_ZENABLE, FALSE);
+	d3dDevice->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+	d3dDevice->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+
 	const ImVec4& bg = ui.getPalette().bgPage;
-	const float clearColor[4] = { bg.x, bg.y, bg.z, 1.0f };
-	d3dContext->OMSetRenderTargets(1, &mainRenderTargetView, nullptr);
-	d3dContext->ClearRenderTargetView(mainRenderTargetView, clearColor);
-	ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-	HRESULT hr = swapChain->Present(1, 0);
-	if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
+	D3DCOLOR clearCol = D3DCOLOR_RGBA(
+		(int)(bg.x * 255.0f),
+		(int)(bg.y * 255.0f),
+		(int)(bg.z * 255.0f),
+		255
+	);
+	d3dDevice->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, clearCol, 1.0f, 0);
+	if (d3dDevice->BeginScene() >= 0)
 	{
-		recreateDeviceD3D();
+		ImGui::Render();
+		ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());
+		d3dDevice->EndScene();
 	}
-	else if (hr == DXGI_STATUS_OCCLUDED)
+	HRESULT result = d3dDevice->Present(nullptr, nullptr, nullptr, nullptr);
+	if (result == D3DERR_DEVICELOST)
 	{
-		Sleep(50);
+		deviceLost = true;
 	}
 }
 
@@ -796,7 +1064,7 @@ int DtekApp::run(HINSTANCE inst, bool startHiddenAutostart)
 		return 1;
 	}
 
-	float dpiScale = getWindowDpiScale();
+	float dpiScale = computeEffectiveScale(settings.uiScalePercent);
 	if (dpiScale > 1.01f)
 	{
 		RECT workArea = {};
@@ -821,7 +1089,7 @@ int DtekApp::run(HINSTANCE inst, bool startHiddenAutostart)
 	ui.applyTheme(settings.theme);
 
 	ImGui_ImplWin32_Init(hwnd);
-	ImGui_ImplDX11_Init(d3dDevice, d3dContext);
+	ImGui_ImplDX9_Init(d3dDevice);
 
 	trayMgr.init(hwnd, appIcon);
 	fetcher.init(hInstance, settingsMgr.getWebViewUserDataDir());
@@ -845,6 +1113,7 @@ int DtekApp::run(HINSTANCE inst, bool startHiddenAutostart)
 		if (settingsMgr.loadScheduleCache(settings, lastRawJson))
 		{
 			scheduleData = ScheduleProcessor::normalizeRawJson(lastRawJson, settings);
+			recordScheduleBaseline(scheduleData);
 			ui.onScheduleRefreshed(scheduleData);
 			updateTrayTooltip();
 		}
@@ -899,7 +1168,7 @@ int DtekApp::run(HINSTANCE inst, bool startHiddenAutostart)
 	fetcher.shutdown();
 	trayMgr.destroy();
 
-	ImGui_ImplDX11_Shutdown();
+	ImGui_ImplDX9_Shutdown();
 	ImGui_ImplWin32_Shutdown();
 	ImGui::DestroyContext();
 	cleanupDeviceD3D();

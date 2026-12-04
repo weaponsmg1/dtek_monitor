@@ -36,6 +36,8 @@ UiRenderer::UiRenderer()
 	fontTitle = nullptr;
 	fontGrid = nullptr;
 	uiScale = 1.0f;
+	currentThemeName = "dark";
+	originalScalePercent = 0;
 	modalOpen = false;
 	modalRequiredFirstRun = false;
 	modalTab = 0;
@@ -49,7 +51,13 @@ UiRenderer::UiRenderer()
 	selectedDayIndex = 0;
 	testOutageFeedbackUntil = 0;
 	testRestoreFeedbackUntil = 0;
+	testChangeFeedbackUntil = 0;
 	applyTheme("dark");
+}
+
+float UiRenderer::sc(float v) const
+{
+	return std::floor(v * uiScale + 0.5f);
 }
 
 void UiRenderer::initFonts(ImGuiIO& io, float dpiScale)
@@ -101,7 +109,8 @@ void UiRenderer::initFonts(ImGuiIO& io, float dpiScale)
 
 void UiRenderer::applyTheme(const std::string& themeName)
 {
-	bool light = (themeName == "light");
+	currentThemeName = (themeName == "light") ? "light" : "dark";
+	bool light = (currentThemeName == "light");
 	if (!light)
 	{
 		palette.bgPage = hexColor(0x11151d);
@@ -221,6 +230,11 @@ void UiRenderer::applyTheme(const std::string& themeName)
 	st.Colors[ImGuiCol_ScrollbarBg] = palette.bgSubtle;
 	st.Colors[ImGuiCol_ScrollbarGrab] = palette.border;
 	st.Colors[ImGuiCol_ScrollbarGrabHovered] = palette.textMuted;
+}
+
+void UiRenderer::reapplyCurrentTheme()
+{
+	applyTheme(currentThemeName);
 }
 
 const ThemePalette& UiRenderer::getPalette() const
@@ -451,6 +465,7 @@ void UiRenderer::openSettingsModal(const AppSettings& currentCfg, const Schedule
 	editCfg = currentCfg;
 	originalLang = currentCfg.language;
 	originalTheme = currentCfg.theme;
+	originalScalePercent = currentCfg.uiScalePercent;
 
 	strncpy_s(cityBuf, editCfg.city.c_str(), sizeof(cityBuf) - 1);
 	strncpy_s(streetBuf, editCfg.street.c_str(), sizeof(streetBuf) - 1);
@@ -465,6 +480,7 @@ void UiRenderer::openSettingsModal(const AppSettings& currentCfg, const Schedule
 	detectedGroups = data.hasMultipleGroups ? data.groups : std::vector<GroupInfo>();
 	testOutageFeedbackUntil = 0;
 	testRestoreFeedbackUntil = 0;
+	testChangeFeedbackUntil = 0;
 
 	if (cb.onModalOpenChanged)
 	{
@@ -502,9 +518,10 @@ void UiRenderer::renderTopBar(const AppSettings& cfg, const ScheduleData& data, 
 	float topStartX = ImGui::GetCursorPosX();
 	float topStartY = ImGui::GetCursorPosY();
 	ImVec2 startScreenPos = ImGui::GetCursorScreenPos();
-	drawLogoBadge(dl, startScreenPos, 42.0f);
+	float logoSz = sc(44.0f);
+	drawLogoBadge(dl, startScreenPos, logoSz);
 
-	ImGui::SetCursorPos(ImVec2(topStartX + 54.0f, topStartY + 1.0f));
+	ImGui::SetCursorPos(ImVec2(topStartX + logoSz + sc(12.0f), topStartY));
 	ImGui::BeginGroup();
 	ImGui::PushFont(fontTitle);
 	ImGui::TextUnformatted("DTEK Monitor");
@@ -520,22 +537,26 @@ void UiRenderer::renderTopBar(const AppSettings& cfg, const ScheduleData& data, 
 	ImGui::PopFont();
 	ImGui::EndGroup();
 
-	// Right-aligned buttons on one exact Y line
+	float brandH = ImGui::GetItemRectSize().y;
+	float brandRightX = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
+	float headerH = std::max(logoSz, brandH);
+
+	// Right-aligned buttons dynamically sized to current font + FramePadding (zero clipping at any DPI)
 	const char* lblRefresh = isBusy ? tr.get("btnRefreshing") : tr.get("btnRefresh");
 	const char* lblSite = tr.get("btnOpenSite");
 	const char* lblSettings = tr.get("btnSettings");
 
-	float wRefresh = ImGui::CalcTextSize(lblRefresh).x + 28.0f;
-	float wSite = ImGui::CalcTextSize(lblSite).x + 26.0f;
-	float wSet = ImGui::CalcTextSize(lblSettings).x + 26.0f;
-	float btnGap = 8.0f;
-	float btnH = 34.0f;
-	float btnY = topStartY + (42.0f - btnH) * 0.5f;
+	float wRefresh = ImGui::CalcTextSize(lblRefresh).x + sc(28.0f);
+	float wSite = ImGui::CalcTextSize(lblSite).x + sc(26.0f);
+	float wSet = ImGui::CalcTextSize(lblSettings).x + sc(26.0f);
+	float btnGap = sc(8.0f);
+	float btnH = ImGui::GetFrameHeight() + sc(4.0f);
+	float btnY = topStartY + std::floor((headerH - btnH) * 0.5f);
 	float totalW = wRefresh + wSite + wSet + btnGap * 2.0f;
 	float rightX = ImGui::GetWindowContentRegionMax().x - totalW;
-	if (rightX < topStartX + 260.0f)
+	if (rightX < brandRightX + sc(12.0f))
 	{
-		rightX = topStartX + 260.0f;
+		rightX = brandRightX + sc(12.0f);
 	}
 
 	ImGui::SetCursorPos(ImVec2(rightX, btnY));
@@ -567,18 +588,11 @@ void UiRenderer::renderTopBar(const AppSettings& cfg, const ScheduleData& data, 
 	}
 	ImGui::PopStyleColor(2);
 
-	ImGui::SetCursorPos(ImVec2(topStartX, topStartY + 52.0f));
+	ImGui::SetCursorPos(ImVec2(topStartX, topStartY + std::max(headerH, btnH) + sc(12.0f)));
 }
 
 void UiRenderer::renderAddressBar(const AppSettings& cfg, const ScheduleData& data, const Translator& tr)
 {
-	float totalW = ImGui::GetContentRegionAvail().x;
-	float gap = 12.0f;
-	float wCity = (totalW - gap * 3.0f) * 0.23f;
-	float wStreet = (totalW - gap * 3.0f) * 0.39f;
-	float wHouse = (totalW - gap * 3.0f) * 0.14f;
-	float wQueue = (totalW - gap * 3.0f) * 0.24f;
-
 	std::string cityVal = !data.city.empty() ? data.city : (cfg.city.empty() ? u8"—" : cfg.city);
 	std::string streetVal = !data.street.empty() ? data.street : (cfg.street.empty() ? u8"—" : cfg.street);
 	std::string houseVal = !data.house.empty() ? data.house : (cfg.house.empty() ? u8"—" : cfg.house);
@@ -606,51 +620,79 @@ void UiRenderer::renderAddressBar(const AppSettings& cfg, const ScheduleData& da
 		queueVal = ScheduleProcessor::formatGroupLabelForLang(!data.groupKey.empty() ? data.groupKey : cfg.fallbackGroup, data.groupLabel, tr.getLanguage());
 	}
 
-	float barStartX = ImGui::GetCursorPosX();
-	float barStartY = ImGui::GetCursorPosY();
+	float boxH = ImGui::GetFrameHeight() + sc(4.0f);
+	float padX = sc(12.0f);
 
-	auto drawBox = [&](const char* id, const char* label, const std::string& val, float xPos, float width, bool isQueue)
+	auto drawCellBox = [&](const char* id, const std::string& val, bool isQueue)
 	{
-		ImGui::SetCursorPos(ImVec2(xPos, barStartY));
-		ImGui::BeginGroup();
-		ImGui::PushFont(fontSmall);
-		ImGui::TextColored(palette.textMuted, "%s", label);
-		ImGui::PopFont();
 		ImGui::PushStyleColor(ImGuiCol_ChildBg, isQueue ? palette.bgElevated : palette.bgCard);
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 0.0f));
-		ImGui::BeginChild(id, ImVec2(width, 36.0f), true, ImGuiWindowFlags_NoScrollbar);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(padX, 0.0f));
+		ImGui::BeginChild(id, ImVec2(-1.0f, boxH), true, ImGuiWindowFlags_NoScrollbar);
 		if (isQueue)
 		{
 			ImGui::PushFont(fontBold);
 			ImVec2 ts = ImGui::CalcTextSize(val.c_str());
 			float cw = ImGui::GetContentRegionAvail().x;
-			float tx = ImGui::GetCursorPosX() + (cw > ts.x ? (cw - ts.x) * 0.5f : 0.0f);
-			float ty = (36.0f - ts.y) * 0.5f;
+			float tx = ImGui::GetCursorPosX() + (cw > ts.x ? std::floor((cw - ts.x) * 0.5f) : 0.0f);
+			float ty = std::floor((boxH - ts.y) * 0.5f);
 			ImGui::SetCursorPos(ImVec2(tx, ty));
 			ImGui::TextUnformatted(val.c_str());
 			ImGui::PopFont();
+			if (ImGui::IsWindowHovered() && ts.x > cw)
+			{
+				ImGui::SetTooltip("%s", val.c_str());
+			}
 		}
 		else
 		{
 			ImVec2 ts = ImGui::CalcTextSize(val.c_str());
-			ImGui::SetCursorPosY((36.0f - ts.y) * 0.5f);
+			float cw = ImGui::GetContentRegionAvail().x;
+			ImGui::SetCursorPosY(std::floor((boxH - ts.y) * 0.5f));
 			ImGui::TextUnformatted(val.c_str());
+			if (ImGui::IsWindowHovered() && ts.x > cw)
+			{
+				ImGui::SetTooltip("%s", val.c_str());
+			}
 		}
 		ImGui::EndChild();
 		ImGui::PopStyleVar();
 		ImGui::PopStyleColor();
-		ImGui::EndGroup();
 	};
 
-	float x0 = barStartX;
-	float x1 = x0 + wCity + gap;
-	float x2 = x1 + wStreet + gap;
-	float x3 = x2 + wHouse + gap;
-	drawBox("##addr_city", tr.get("labelCity"), cityVal, x0, wCity, false);
-	drawBox("##addr_street", tr.get("labelStreet"), streetVal, x1, wStreet, false);
-	drawBox("##addr_house", tr.get("labelHouse"), houseVal, x2, wHouse, false);
-	drawBox("##addr_queue", tr.get("labelQueue"), queueVal, x3, wQueue, true);
-	ImGui::SetCursorPos(ImVec2(barStartX, barStartY + 64.0f));
+	ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(sc(6.0f), sc(2.0f)));
+	if (ImGui::BeginTable("##addr_bar_tbl", 4, ImGuiTableFlags_SizingStretchProp))
+	{
+		ImGui::TableSetupColumn("##c0", ImGuiTableColumnFlags_WidthStretch, 0.21f);
+		ImGui::TableSetupColumn("##c1", ImGuiTableColumnFlags_WidthStretch, 0.37f);
+		ImGui::TableSetupColumn("##c2", ImGuiTableColumnFlags_WidthStretch, 0.12f);
+		ImGui::TableSetupColumn("##c3", ImGuiTableColumnFlags_WidthStretch, 0.30f);
+
+		ImGui::TableNextRow();
+		ImGui::PushFont(fontSmall);
+		ImGui::TableSetColumnIndex(0);
+		ImGui::TextColored(palette.textMuted, "%s", tr.get("labelCity"));
+		ImGui::TableSetColumnIndex(1);
+		ImGui::TextColored(palette.textMuted, "%s", tr.get("labelStreet"));
+		ImGui::TableSetColumnIndex(2);
+		ImGui::TextColored(palette.textMuted, "%s", tr.get("labelHouse"));
+		ImGui::TableSetColumnIndex(3);
+		ImGui::TextColored(palette.textMuted, "%s", tr.get("labelQueue"));
+		ImGui::PopFont();
+
+		ImGui::TableNextRow();
+		ImGui::TableSetColumnIndex(0);
+		drawCellBox("##addr_city", cityVal, false);
+		ImGui::TableSetColumnIndex(1);
+		drawCellBox("##addr_street", streetVal, false);
+		ImGui::TableSetColumnIndex(2);
+		drawCellBox("##addr_house", houseVal, false);
+		ImGui::TableSetColumnIndex(3);
+		drawCellBox("##addr_queue", queueVal, true);
+
+		ImGui::EndTable();
+	}
+	ImGui::PopStyleVar();
+	ImGui::Spacing();
 }
 
 void UiRenderer::renderStatusCard(const AppSettings& cfg, const ScheduleData& data, const Translator& tr, bool hasConfig)
@@ -662,12 +704,13 @@ void UiRenderer::renderStatusCard(const AppSettings& cfg, const ScheduleData& da
 		ImVec4 br = (syncStage == "error") ? palette.errorBorder : (syncStage == "verification" ? palette.outageBorder : palette.syncBorder);
 		ImVec4 tx = (syncStage == "error") ? palette.errorText : (syncStage == "verification" ? palette.outageText : palette.syncText);
 
+		float syncH = ImGui::GetFrameHeight() + sc(6.0f);
 		ImGui::PushStyleColor(ImGuiCol_ChildBg, bg);
 		ImGui::PushStyleColor(ImGuiCol_Border, br);
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f, 0.0f));
-		ImGui::BeginChild("##sync_banner", ImVec2(-1.0f, 38.0f), true, ImGuiWindowFlags_NoScrollbar);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(sc(14.0f), 0.0f));
+		ImGui::BeginChild("##sync_banner", ImVec2(-1.0f, syncH), true, ImGuiWindowFlags_NoScrollbar);
 		ImVec2 bts = ImGui::CalcTextSize(syncMessage.c_str());
-		ImGui::SetCursorPosY((38.0f - bts.y) * 0.5f);
+		ImGui::SetCursorPosY(std::floor((syncH - bts.y) * 0.5f));
 		ImGui::TextColored(tx, "%s", syncMessage.c_str());
 		ImGui::EndChild();
 		ImGui::PopStyleVar();
@@ -700,8 +743,9 @@ void UiRenderer::renderStatusCard(const AppSettings& cfg, const ScheduleData& da
 
 	ImGui::PushStyleColor(ImGuiCol_ChildBg, cardBg);
 	ImGui::PushStyleColor(ImGuiCol_Border, cardBorder);
-	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 14.0f));
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(sc(18.0f), sc(14.0f)));
 	ImGui::BeginChild("##status_card", ImVec2(-1.0f, 0.0f), ImGuiChildFlags_Border | ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar);
+	ImGui::PushTextWrapPos(0.0f);
 
 	if (!hasConfig)
 	{
@@ -796,6 +840,7 @@ void UiRenderer::renderStatusCard(const AppSettings& cfg, const ScheduleData& da
 		}
 	}
 
+	ImGui::PopTextWrapPos();
 	ImGui::EndChild();
 	ImGui::PopStyleVar();
 	ImGui::PopStyleColor(2);
@@ -805,10 +850,10 @@ void UiRenderer::renderStatusCard(const AppSettings& cfg, const ScheduleData& da
 void UiRenderer::renderScheduleCard(const AppSettings& cfg, const ScheduleData& data, const Translator& tr, const UiCallbacks& cb)
 {
 	ImGui::PushStyleColor(ImGuiCol_ChildBg, palette.bgCard);
-	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 16.0f));
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(sc(18.0f), sc(16.0f)));
 	ImGui::BeginChild("##schedule_card", ImVec2(-1.0f, 0.0f), ImGuiChildFlags_Border | ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar);
 
-	// Header row: title + optional multi-group switcher + right countdown pill
+	// Header row: title + optional multi-group switcher + right countdown pill (auto-wraps cleanly)
 	float hdrStartX = ImGui::GetCursorPosX();
 	float hdrStartY = ImGui::GetCursorPosY();
 	ImGui::PushFont(fontTitle);
@@ -816,13 +861,23 @@ void UiRenderer::renderScheduleCard(const AppSettings& cfg, const ScheduleData& 
 	ImGui::TextUnformatted(tr.get("scheduleTitle"));
 	ImGui::PopFont();
 
+	float curRowMaxY = hdrStartY + titleH;
+
 	if (data.hasMultipleGroups && data.groups.size() > 1)
 	{
 		std::string activeMode = getActiveDisplayMode(data, cfg);
-		ImGui::SameLine(0, 14.0f);
+		ImGui::SameLine(0, sc(14.0f));
 
-		auto drawGrpBtn = [&](const std::string& key, const std::string& label)
+		auto drawGrpBtn = [&](const std::string& key, const std::string& label, bool firstBtn)
 		{
+			if (!firstBtn)
+			{
+				float bw = ImGui::CalcTextSize(label.c_str()).x + sc(22.0f);
+				if (ImGui::GetContentRegionAvail().x > bw)
+				{
+					ImGui::SameLine(0, sc(5.0f));
+				}
+			}
 			bool active = (key == activeMode);
 			ImGui::PushStyleColor(ImGuiCol_Button, active ? palette.yellow : palette.bgSubtle);
 			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, active ? palette.yellowHover : palette.bgHover);
@@ -832,18 +887,19 @@ void UiRenderer::renderScheduleCard(const AppSettings& cfg, const ScheduleData& 
 				if (cb.onSwitchDisplayGroup) cb.onSwitchDisplayGroup(key);
 			}
 			ImGui::PopStyleColor(3);
+			float bBot = ImGui::GetItemRectMax().y - ImGui::GetWindowPos().y + ImGui::GetScrollY();
+			if (bBot > curRowMaxY) curRowMaxY = bBot;
 		};
 
-		drawGrpBtn("all", tr.get("groupModeAllShort"));
+		drawGrpBtn("all", tr.get("groupModeAllShort"), true);
 		for (size_t g = 0; g < data.groups.size(); g++)
 		{
-			ImGui::SameLine(0, 5.0f);
 			std::string gLbl = ScheduleProcessor::formatGroupLabelForLang(data.groups[g].groupKey, data.groups[g].groupLabel, tr.getLanguage());
-			drawGrpBtn(data.groups[g].groupKey, gLbl);
+			drawGrpBtn(data.groups[g].groupKey, gLbl, false);
 		}
 	}
 
-	// Next transition pill on the right
+	// Next transition pill on the right (or cleanly below if multi-group buttons took the full width)
 	TransitionInfo trans = getEffectiveTransition(data, cfg);
 	if (data.ok && trans.valid && !trans.nextChangeTime.empty())
 	{
@@ -860,12 +916,19 @@ void UiRenderer::renderScheduleCard(const AppSettings& cfg, const ScheduleData& 
 
 		ImGui::PushFont(fontSmall);
 		ImVec2 pillTs = ImGui::CalcTextSize(pillText.c_str());
-		float pw = pillTs.x + 24.0f;
-		float ph = 26.0f;
+		float pw = pillTs.x + sc(24.0f);
+		float ph = pillTs.y + sc(12.0f);
+		float prevItemRight = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
 		float rightX = ImGui::GetWindowContentRegionMax().x - pw;
-		if (rightX > ImGui::GetCursorPosX() + 10.0f)
+		float pillY = hdrStartY + std::floor((std::max(titleH, ph) - ph) * 0.5f);
+		if (rightX > prevItemRight + sc(12.0f))
 		{
-			ImGui::SetCursorPos(ImVec2(rightX, hdrStartY + (titleH - ph) * 0.5f));
+			ImGui::SetCursorPos(ImVec2(rightX, pillY));
+		}
+		else
+		{
+			pillY = curRowMaxY + sc(6.0f);
+			ImGui::SetCursorPos(ImVec2(hdrStartX, pillY));
 		}
 		ImVec2 pPos = ImGui::GetCursorScreenPos();
 		ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -874,15 +937,12 @@ void UiRenderer::renderScheduleCard(const AppSettings& cfg, const ScheduleData& 
 		ImVec4 pTx = trans.schedulePowerOffNow ? palette.pillOffText : palette.pillText;
 		dl->AddRectFilled(pPos, ImVec2(pPos.x + pw, pPos.y + ph), toU32(pBg), ph * 0.5f);
 		dl->AddRect(pPos, ImVec2(pPos.x + pw, pPos.y + ph), toU32(pBr), ph * 0.5f);
-		ImGui::SetCursorScreenPos(ImVec2(pPos.x + 12.0f, pPos.y + (ph - pillTs.y) * 0.5f));
+		ImGui::SetCursorScreenPos(ImVec2(pPos.x + sc(12.0f), pPos.y + std::floor((ph - pillTs.y) * 0.5f)));
 		ImGui::TextColored(pTx, "%s", pillText.c_str());
 		ImGui::PopFont();
-		ImGui::SetCursorPos(ImVec2(hdrStartX, hdrStartY + std::max(titleH, ph) + 6.0f));
+		if (pillY + ph > curRowMaxY) curRowMaxY = pillY + ph;
 	}
-	else
-	{
-		ImGui::SetCursorPos(ImVec2(hdrStartX, hdrStartY + titleH + 6.0f));
-	}
+	ImGui::SetCursorPos(ImVec2(hdrStartX, curRowMaxY + sc(8.0f)));
 
 	ImGui::Spacing();
 
@@ -916,7 +976,8 @@ void UiRenderer::renderScheduleCard(const AppSettings& cfg, const ScheduleData& 
 		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, active ? palette.yellowHover : palette.bgHover);
 		ImGui::PushStyleColor(ImGuiCol_Text, active ? hexColor(0x16181d) : palette.textSecondary);
 		ImGui::PushFont(fontBold);
-		if (ImGui::Button((lbl + "##daytab_" + std::to_string(i)).c_str(), ImVec2(tabW, 38.0f)))
+		float tabH = ImGui::GetFrameHeight() + sc(8.0f);
+		if (ImGui::Button((lbl + "##daytab_" + std::to_string(i)).c_str(), ImVec2(tabW, tabH)))
 		{
 			selectedDayIndex = (int)i;
 		}
@@ -936,12 +997,24 @@ void UiRenderer::renderScheduleCard(const AppSettings& cfg, const ScheduleData& 
 	int currentHour = activeDay.isToday ? ScheduleProcessor::getCurrentKyivDateTime().hour : -1;
 
 	float gridAvailW = ImGui::GetContentRegionAvail().x;
-	float labelColW = std::floor(114.0f * uiScale);
+	float labelColW = std::floor(std::max(104.0f * uiScale, fontGrid->CalcTextSizeA(fontGrid->FontSize, FLT_MAX, 0.0f, tr.get("colTimeSlots")).x + sc(18.0f)));
+	float minCellW = std::floor(24.0f * uiScale);
 	float cellW = (gridAvailW - labelColW) / 24.0f;
-	if (cellW < 30.0f * uiScale) cellW = std::floor(30.0f * uiScale);
+	bool needHScroll = false;
+	if (cellW < minCellW)
+	{
+		cellW = minCellW;
+		needHScroll = true;
+	}
 	float headH = std::floor(52.0f * uiScale);
 	float rowH = std::floor(46.0f * uiScale);
 	float totalGridH = headH + rowH * (float)visibleGroups.size();
+	float totalGridW = labelColW + cellW * 24.0f;
+
+	if (needHScroll)
+	{
+		ImGui::BeginChild("##grid_hscroll", ImVec2(-1.0f, totalGridH + ImGui::GetStyle().ScrollbarSize + sc(4.0f)), false, ImGuiWindowFlags_HorizontalScrollbar);
+	}
 
 	ImVec2 gridPos = ImGui::GetCursorScreenPos();
 	gridPos.x = std::floor(gridPos.x);
@@ -1063,174 +1136,207 @@ void UiRenderer::renderScheduleCard(const AppSettings& cfg, const ScheduleData& 
 	}
 	ImGui::PopFont();
 
-	ImGui::Dummy(ImVec2(labelColW + cellW * 24.0f, totalGridH));
+	ImGui::Dummy(ImVec2(totalGridW, totalGridH));
 	if (!hoveredTooltip.empty() && ImGui::IsItemHovered())
 	{
 		ImGui::SetTooltip("%s", hoveredTooltip.c_str());
 	}
+	if (needHScroll)
+	{
+		ImGui::EndChild();
+	}
 
 	ImGui::Spacing();
 
-	// Legend row (aligned on one exact horizontal baseline)
+	// Legend row (auto-wraps cleanly on high DPI / narrow windows)
+	ImDrawList* legDl = ImGui::GetWindowDrawList();
 	float legStartX = ImGui::GetCursorPosX();
-	float legStartY = ImGui::GetCursorPosY();
+	float legMaxX = ImGui::GetWindowContentRegionMax().x;
 	float curLegX = legStartX;
-	float sw = 20.0f;
+	float curLegY = ImGui::GetCursorPosY();
+	float sw = sc(20.0f);
 
 	auto drawLegendItem = [&](const char* label, const std::string& state)
 	{
-		ImGui::SetCursorPos(ImVec2(curLegX, legStartY));
+		ImGui::PushFont(fontSmall);
+		ImVec2 ts = ImGui::CalcTextSize(label);
+		float itemW = sw + sc(7.0f) + ts.x;
+		if (curLegX > legStartX && curLegX + itemW > legMaxX)
+		{
+			curLegX = legStartX;
+			curLegY += std::max(sw, ts.y) + sc(8.0f);
+		}
+
+		ImGui::SetCursorPos(ImVec2(curLegX, curLegY));
 		ImVec2 p = ImGui::GetCursorScreenPos();
+		float rad = sc(3.0f);
 		if (state == "no")
 		{
-			dl->AddRectFilled(p, ImVec2(p.x + sw, p.y + sw), toU32(palette.slotOff), 3.0f);
+			legDl->AddRectFilled(p, ImVec2(p.x + sw, p.y + sw), toU32(palette.slotOff), rad);
 		}
 		else if (state == "first")
 		{
-			dl->AddRectFilled(p, ImVec2(p.x + sw * 0.5f, p.y + sw), toU32(palette.slotOff), 3.0f, ImDrawFlags_RoundCornersLeft);
-			dl->AddRectFilled(ImVec2(p.x + sw * 0.5f, p.y), ImVec2(p.x + sw, p.y + sw), toU32(palette.slotOn), 3.0f, ImDrawFlags_RoundCornersRight);
+			legDl->AddRectFilled(p, ImVec2(p.x + sw * 0.5f, p.y + sw), toU32(palette.slotOff), rad, ImDrawFlags_RoundCornersLeft);
+			legDl->AddRectFilled(ImVec2(p.x + sw * 0.5f, p.y), ImVec2(p.x + sw, p.y + sw), toU32(palette.slotOn), rad, ImDrawFlags_RoundCornersRight);
 		}
 		else if (state == "second")
 		{
-			dl->AddRectFilled(p, ImVec2(p.x + sw * 0.5f, p.y + sw), toU32(palette.slotOn), 3.0f, ImDrawFlags_RoundCornersLeft);
-			dl->AddRectFilled(ImVec2(p.x + sw * 0.5f, p.y), ImVec2(p.x + sw, p.y + sw), toU32(palette.slotOff), 3.0f, ImDrawFlags_RoundCornersRight);
+			legDl->AddRectFilled(p, ImVec2(p.x + sw * 0.5f, p.y + sw), toU32(palette.slotOn), rad, ImDrawFlags_RoundCornersLeft);
+			legDl->AddRectFilled(ImVec2(p.x + sw * 0.5f, p.y), ImVec2(p.x + sw, p.y + sw), toU32(palette.slotOff), rad, ImDrawFlags_RoundCornersRight);
 		}
 		else
 		{
-			dl->AddRectFilled(p, ImVec2(p.x + sw, p.y + sw), toU32(palette.slotOn), 3.0f);
+			legDl->AddRectFilled(p, ImVec2(p.x + sw, p.y + sw), toU32(palette.slotOn), rad);
 		}
-		dl->AddRect(p, ImVec2(p.x + sw, p.y + sw), borderCol, 3.0f);
-		drawSlotIcon(dl, ImVec2(p.x + sw * 0.5f, p.y + sw * 0.5f), 14.0f, state);
+		legDl->AddRect(p, ImVec2(p.x + sw, p.y + sw), borderCol, rad);
+		drawSlotIcon(legDl, ImVec2(p.x + sw * 0.5f, p.y + sw * 0.5f), sc(14.0f), state);
 
-		ImGui::PushFont(fontSmall);
-		ImVec2 ts = ImGui::CalcTextSize(label);
-		ImGui::SetCursorPos(ImVec2(curLegX + sw + 7.0f, legStartY + (sw - ts.y) * 0.5f));
+		ImGui::SetCursorPos(ImVec2(curLegX + sw + sc(7.0f), curLegY + std::floor((sw - ts.y) * 0.5f)));
 		ImGui::TextColored(palette.textMuted, "%s", label);
 		ImGui::PopFont();
 
-		curLegX += sw + 7.0f + ts.x + 20.0f;
+		curLegX += itemW + sc(20.0f);
 	};
 
 	drawLegendItem(tr.get("legendYes"), "yes");
 	drawLegendItem(tr.get("legendNo"), "no");
 	drawLegendItem(tr.get("legendFirst"), "first");
 	drawLegendItem(tr.get("legendSecond"), "second");
-	ImGui::SetCursorPos(ImVec2(legStartX, legStartY + sw + 6.0f));
+	ImGui::SetCursorPos(ImVec2(legStartX, curLegY + sw + sc(8.0f)));
 
 	ImGui::Spacing();
 	ImGui::Separator();
 	ImGui::Spacing();
 
-	// Summary panels: Outage intervals & Daily stats
-	float sumAvailW = ImGui::GetContentRegionAvail().x;
-	float leftW = (sumAvailW - 14.0f) * 0.60f;
-	float rightW = (sumAvailW - 14.0f) * 0.40f;
-
-	ImGui::PushStyleColor(ImGuiCol_ChildBg, palette.bgSubtle);
-	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f, 12.0f));
-
-	ImGui::BeginChild("##sum_intervals", ImVec2(leftW, 0.0f), ImGuiChildFlags_Border | ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar);
-	ImGui::PushFont(fontSmall);
-	ImGui::TextColored(palette.textMuted, "%s", tr.get("summaryIntervalsTitle"));
-	ImGui::PopFont();
-	ImGui::Spacing();
-
-	for (size_t g = 0; g < visibleGroups.size(); g++)
+	// Summary panels: Outage intervals & Daily stats (table layout + AutoResizeY for 1..N groups!)
+	ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(sc(7.0f), 0.0f));
+	if (ImGui::BeginTable("##summary_tbl", 2, ImGuiTableFlags_SizingStretchProp))
 	{
-		const GroupSchedule& gs = visibleGroups[g];
-		if (visibleGroups.size() > 1)
+		ImGui::TableSetupColumn("##sum_c0", ImGuiTableColumnFlags_WidthStretch, 0.58f);
+		ImGui::TableSetupColumn("##sum_c1", ImGuiTableColumnFlags_WidthStretch, 0.42f);
+		ImGui::TableNextRow();
+
+		ImGui::TableSetColumnIndex(0);
+		ImGui::PushStyleColor(ImGuiCol_ChildBg, palette.bgSubtle);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(sc(14.0f), sc(12.0f)));
+		ImGui::BeginChild("##sum_intervals", ImVec2(-1.0f, 0.0f), ImGuiChildFlags_Border | ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar);
+		ImGui::PushFont(fontSmall);
+		ImGui::TextColored(palette.textMuted, "%s", tr.get("summaryIntervalsTitle"));
+		ImGui::PopFont();
+		ImGui::Spacing();
+
+		for (size_t g = 0; g < visibleGroups.size(); g++)
 		{
-			std::string gn = ScheduleProcessor::formatGroupLabelForLang(gs.groupKey, gs.groupLabel, tr.getLanguage());
-			ImGui::PushFont(fontSmall);
-			ImGui::TextColored(palette.textSecondary, "%s:", gn.c_str());
-			ImGui::PopFont();
+			const GroupSchedule& gs = visibleGroups[g];
+			if (visibleGroups.size() > 1)
+			{
+				std::string gn = ScheduleProcessor::formatGroupLabelForLang(gs.groupKey, gs.groupLabel, tr.getLanguage());
+				ImGui::PushFont(fontSmall);
+				ImGui::TextColored(palette.textSecondary, "%s:", gn.c_str());
+				ImGui::PopFont();
+			}
+			if (gs.outageIntervals.empty())
+			{
+				ImGui::TextColored(hexColor(0x22c55e), "%s", tr.get("summaryNoOutagesDay"));
+			}
+			else
+			{
+				for (size_t k = 0; k < gs.outageIntervals.size(); k++)
+				{
+					const OutageInterval& iv = gs.outageIntervals[k];
+					std::string chip = iv.start + " - " + iv.end + " (" + tr.formatDuration(iv.durationMinutes) + ")";
+					if (k > 0)
+					{
+						float nextW = ImGui::CalcTextSize(chip.c_str()).x + sc(26.0f);
+						if (ImGui::GetContentRegionAvail().x > nextW)
+						{
+							ImGui::SameLine(0, sc(8.0f));
+						}
+					}
+					ImGui::PushStyleColor(ImGuiCol_Button, palette.bgCard);
+					ImGui::PushStyleColor(ImGuiCol_ButtonHovered, palette.bgCard);
+					ImGui::PushStyleColor(ImGuiCol_ButtonActive, palette.bgCard);
+					ImGui::Button((chip + "##iv_" + std::to_string(g) + "_" + std::to_string(k)).c_str());
+					ImGui::PopStyleColor(3);
+				}
+			}
 		}
-		if (gs.outageIntervals.empty())
+		ImGui::EndChild();
+		ImGui::PopStyleVar();
+		ImGui::PopStyleColor();
+
+		ImGui::TableSetColumnIndex(1);
+		ImGui::PushStyleColor(ImGuiCol_ChildBg, palette.bgSubtle);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(sc(14.0f), sc(12.0f)));
+		ImGui::BeginChild("##sum_stats", ImVec2(-1.0f, 0.0f), ImGuiChildFlags_Border | ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar);
+		ImGui::PushFont(fontSmall);
+		ImGui::TextColored(palette.textMuted, "%s", tr.get("summaryDailyTitle"));
+		ImGui::PopFont();
+		ImGui::Spacing();
+
+		std::string onStr;
+		std::string offStr;
+		if (visibleGroups.size() == 1)
 		{
-			ImGui::TextColored(hexColor(0x22c55e), "%s", tr.get("summaryNoOutagesDay"));
+			onStr = tr.formatDuration(visibleGroups[0].stats.onMinutes);
+			offStr = tr.formatDuration(visibleGroups[0].stats.offMinutes);
 		}
 		else
 		{
-			for (size_t k = 0; k < gs.outageIntervals.size(); k++)
+			for (size_t g = 0; g < visibleGroups.size(); g++)
 			{
-				const OutageInterval& iv = gs.outageIntervals[k];
-				std::string chip = iv.start + " - " + iv.end + " (" + tr.formatDuration(iv.durationMinutes) + ")";
-				if (k > 0)
+				if (g > 0)
 				{
-					float nextW = ImGui::CalcTextSize(chip.c_str()).x + 24.0f;
-					if (ImGui::GetContentRegionAvail().x > nextW)
-					{
-						ImGui::SameLine(0, 8.0f);
-					}
+					onStr += "\n";
+					offStr += "\n";
 				}
-				ImGui::PushStyleColor(ImGuiCol_Button, palette.bgCard);
-				ImGui::PushStyleColor(ImGuiCol_ButtonHovered, palette.bgCard);
-				ImGui::PushStyleColor(ImGuiCol_ButtonActive, palette.bgCard);
-				ImGui::Button((chip + "##iv_" + std::to_string(g) + "_" + std::to_string(k)).c_str());
-				ImGui::PopStyleColor(3);
+				std::string shortG = visibleGroups[g].groupKey;
+				if (shortG.rfind("GPV", 0) == 0) shortG = shortG.substr(3);
+				onStr += shortG + ": " + tr.formatDuration(visibleGroups[g].stats.onMinutes);
+				offStr += shortG + ": " + tr.formatDuration(visibleGroups[g].stats.offMinutes);
 			}
 		}
-	}
-	ImGui::EndChild();
 
-	ImGui::SameLine(0, 14.0f);
-
-	ImGui::BeginChild("##sum_stats", ImVec2(rightW, 0.0f), ImGuiChildFlags_Border | ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar);
-	ImGui::PushFont(fontSmall);
-	ImGui::TextColored(palette.textMuted, "%s", tr.get("summaryDailyTitle"));
-	ImGui::PopFont();
-	ImGui::Spacing();
-
-	std::string onStr;
-	std::string offStr;
-	if (visibleGroups.size() == 1)
-	{
-		onStr = tr.formatDuration(visibleGroups[0].stats.onMinutes);
-		offStr = tr.formatDuration(visibleGroups[0].stats.offMinutes);
-	}
-	else
-	{
-		for (size_t g = 0; g < visibleGroups.size(); g++)
+		ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(sc(5.0f), 0.0f));
+		if (ImGui::BeginTable("##stats_inner_tbl", 2, ImGuiTableFlags_SizingStretchSame))
 		{
-			if (g > 0)
-			{
-				onStr += "\n";
-				offStr += "\n";
-			}
-			std::string shortG = visibleGroups[g].groupKey;
-			if (shortG.rfind("GPV", 0) == 0) shortG = shortG.substr(3);
-			onStr += shortG + ": " + tr.formatDuration(visibleGroups[g].stats.onMinutes);
-			offStr += shortG + ": " + tr.formatDuration(visibleGroups[g].stats.offMinutes);
+			ImGui::TableNextRow();
+			ImGui::PushStyleColor(ImGuiCol_ChildBg, palette.bgCard);
+			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(sc(12.0f), sc(10.0f)));
+
+			ImGui::TableSetColumnIndex(0);
+			ImGui::BeginChild("##stat_on", ImVec2(-1.0f, 0.0f), ImGuiChildFlags_Border | ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar);
+			ImGui::PushFont(fontSmall);
+			ImGui::TextColored(hexColor(0x22c55e), "%s", tr.get("statOn"));
+			ImGui::PopFont();
+			ImGui::PushFont(visibleGroups.size() > 1 ? fontSmall : fontBold);
+			ImGui::TextUnformatted(onStr.c_str());
+			ImGui::PopFont();
+			ImGui::EndChild();
+
+			ImGui::TableSetColumnIndex(1);
+			ImGui::BeginChild("##stat_off", ImVec2(-1.0f, 0.0f), ImGuiChildFlags_Border | ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar);
+			ImGui::PushFont(fontSmall);
+			ImGui::TextColored(palette.textMuted, "%s", tr.get("statOff"));
+			ImGui::PopFont();
+			ImGui::PushFont(visibleGroups.size() > 1 ? fontSmall : fontBold);
+			ImGui::TextUnformatted(offStr.c_str());
+			ImGui::PopFont();
+			ImGui::EndChild();
+
+			ImGui::PopStyleVar();
+			ImGui::PopStyleColor();
+			ImGui::EndTable();
 		}
+		ImGui::PopStyleVar();
+
+		ImGui::EndChild();
+		ImGui::PopStyleVar();
+		ImGui::PopStyleColor();
+
+		ImGui::EndTable();
 	}
-
-	float statW = (ImGui::GetContentRegionAvail().x - 10.0f) * 0.5f;
-	float statH = (visibleGroups.size() > 1) ? std::floor(78.0f * uiScale) : std::floor(58.0f * uiScale);
-	ImGui::PushStyleColor(ImGuiCol_ChildBg, palette.bgCard);
-	ImGui::BeginChild("##stat_on", ImVec2(statW, statH), true, ImGuiWindowFlags_NoScrollbar);
-	ImGui::PushFont(fontSmall);
-	ImGui::TextColored(hexColor(0x22c55e), "%s", tr.get("statOn"));
-	ImGui::PopFont();
-	ImGui::PushFont(fontBold);
-	ImGui::TextUnformatted(onStr.c_str());
-	ImGui::PopFont();
-	ImGui::EndChild();
-
-	ImGui::SameLine(0, 10.0f);
-
-	ImGui::BeginChild("##stat_off", ImVec2(statW, statH), true, ImGuiWindowFlags_NoScrollbar);
-	ImGui::PushFont(fontSmall);
-	ImGui::TextColored(palette.textMuted, "%s", tr.get("statOff"));
-	ImGui::PopFont();
-	ImGui::PushFont(fontBold);
-	ImGui::TextUnformatted(offStr.c_str());
-	ImGui::PopFont();
-	ImGui::EndChild();
-	ImGui::PopStyleColor();
-
-	ImGui::EndChild();
 	ImGui::PopStyleVar();
-	ImGui::PopStyleColor();
 
 	ImGui::EndChild();
 	ImGui::PopStyleVar();
@@ -1319,6 +1425,10 @@ void UiRenderer::renderSettingsModal(const AppSettings& savedCfg, const Schedule
 			{
 				tr.setLanguage(originalLang);
 				applyTheme(originalTheme);
+				if (editCfg.uiScalePercent != originalScalePercent && cb.onUiScalePreview)
+				{
+					cb.onUiScalePreview(originalScalePercent);
+				}
 				modalOpen = false;
 				ImGui::CloseCurrentPopup();
 				if (cb.onModalOpenChanged) cb.onModalOpenChanged(false);
@@ -1331,13 +1441,15 @@ void UiRenderer::renderSettingsModal(const AppSettings& savedCfg, const Schedule
 		ImGui::Spacing();
 
 		// Tabs: Settings / About
+		float tabBtnH = ImGui::GetFrameHeight() + sc(4.0f);
 		auto drawTabBtn = [&](int idx, const char* label)
 		{
 			bool active = (modalTab == idx);
 			ImGui::PushStyleColor(ImGuiCol_Button, active ? palette.yellow : palette.bgSubtle);
 			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, active ? palette.yellowHover : palette.bgHover);
 			ImGui::PushStyleColor(ImGuiCol_Text, active ? hexColor(0x16181d) : palette.textSecondary);
-			if (ImGui::Button(label, ImVec2(140.0f, 30.0f)))
+			float tw = std::max(sc(138.0f), ImGui::CalcTextSize(label).x + sc(28.0f));
+			if (ImGui::Button(label, ImVec2(tw, tabBtnH)))
 			{
 				modalTab = idx;
 			}
@@ -1345,23 +1457,24 @@ void UiRenderer::renderSettingsModal(const AppSettings& savedCfg, const Schedule
 		};
 
 		drawTabBtn(0, tr.get("tabSettings"));
-		ImGui::SameLine(0, 6.0f);
+		ImGui::SameLine(0, sc(6.0f));
 		drawTabBtn(1, tr.get("tabAbout"));
 		ImGui::Separator();
 		ImGui::Spacing();
 
 		if (modalTab == 1)
 		{
-			// About Tab (clean & minimal matching v1.2)
-			ImGui::Dummy(ImVec2(0, 18.0f));
+			// About Tab (clean & minimal)
+			ImGui::Dummy(ImVec2(0, sc(16.0f)));
+			float logoSz = sc(68.0f);
 			float centerX = ImGui::GetContentRegionAvail().x * 0.5f;
-			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + centerX - 34.0f);
+			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + centerX - logoSz * 0.5f);
 			ImVec2 lp = ImGui::GetCursorScreenPos();
-			drawLogoBadge(ImGui::GetWindowDrawList(), lp, 68.0f);
-			ImGui::Dummy(ImVec2(68.0f, 76.0f));
+			drawLogoBadge(ImGui::GetWindowDrawList(), lp, logoSz);
+			ImGui::Dummy(ImVec2(logoSz, logoSz + sc(8.0f)));
 
 			ImGui::PushFont(fontTitle);
-			std::string appHead = "DTEK Monitor  v1.2";
+			std::string appHead = "DTEK Monitor  v1.2.1";
 			float hw = ImGui::CalcTextSize(appHead.c_str()).x;
 			ImGui::SetCursorPosX((ImGui::GetWindowWidth() - hw) * 0.5f);
 			ImGui::TextUnformatted(appHead.c_str());
@@ -1372,16 +1485,16 @@ void UiRenderer::renderSettingsModal(const AppSettings& savedCfg, const Schedule
 			ImGui::SetCursorPosX((ImGui::GetWindowWidth() - cw) * 0.5f);
 			ImGui::TextColored(palette.textSecondary, "%s", credits.c_str());
 
-			ImGui::Dummy(ImVec2(0, 20.0f));
+			ImGui::Dummy(ImVec2(0, sc(18.0f)));
 
 			ImGui::PushStyleColor(ImGuiCol_ChildBg, palette.bgSubtle);
-			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 14.0f));
-			ImGui::BeginChild("##about_meta", ImVec2(-1.0f, 90.0f), true, ImGuiWindowFlags_NoScrollbar);
+			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(sc(18.0f), sc(14.0f)));
+			ImGui::BeginChild("##about_meta", ImVec2(-1.0f, 0.0f), ImGuiChildFlags_Border | ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_NoScrollbar);
 			{
 				float rowY1 = ImGui::GetCursorPosY();
 				ImGui::TextColored(palette.textMuted, "%s", tr.get("aboutVersionLabel"));
 				ImGui::PushFont(fontBold);
-				const char* verVal = "1.2";
+				const char* verVal = "1.2.1";
 				float vw1 = ImGui::CalcTextSize(verVal).x;
 				ImGui::SetCursorPos(ImVec2(ImGui::GetWindowContentRegionMax().x - vw1, rowY1));
 				ImGui::TextUnformatted(verVal);
@@ -1406,12 +1519,14 @@ void UiRenderer::renderSettingsModal(const AppSettings& savedCfg, const Schedule
 
 			if (!modalRequiredFirstRun)
 			{
-				ImGui::Dummy(ImVec2(0, 20.0f));
-				ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - 120.0f);
+				ImGui::Dummy(ImVec2(0, sc(18.0f)));
+				float btnW = std::max(sc(120.0f), ImGui::CalcTextSize(tr.get("aboutBtnClose")).x + sc(32.0f));
+				float btnH = ImGui::GetFrameHeight() + sc(6.0f);
+				ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - btnW);
 				ImGui::PushStyleColor(ImGuiCol_Button, palette.yellow);
 				ImGui::PushStyleColor(ImGuiCol_ButtonHovered, palette.yellowHover);
 				ImGui::PushStyleColor(ImGuiCol_Text, hexColor(0x16181d));
-				if (ImGui::Button(tr.get("aboutBtnClose"), ImVec2(120.0f, 34.0f)))
+				if (ImGui::Button(tr.get("aboutBtnClose"), ImVec2(btnW, btnH)))
 				{
 					modalOpen = false;
 					ImGui::CloseCurrentPopup();
@@ -1423,7 +1538,9 @@ void UiRenderer::renderSettingsModal(const AppSettings& savedCfg, const Schedule
 		else
 		{
 			// Scrollable Settings Body
-			float bodyH = ImGui::GetContentRegionAvail().y - 48.0f;
+			float footerReserve = ImGui::GetFrameHeight() + sc(24.0f);
+			float bodyH = ImGui::GetContentRegionAvail().y - footerReserve;
+			if (bodyH < sc(160.0f)) bodyH = sc(160.0f);
 			ImGui::BeginChild("##settings_scroll", ImVec2(-1.0f, bodyH), false);
 
 			// Region dropdown
@@ -1474,19 +1591,18 @@ void UiRenderer::renderSettingsModal(const AppSettings& savedCfg, const Schedule
 				ImGui::EndCombo();
 			}
 
-			// Language & Theme row (2 separate table rows -> labels and combos strictly on exact same Y)
-			ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(6.0f * uiScale, 2.0f * uiScale));
-			if (ImGui::BeginTable("##lang_theme_tbl", 2, ImGuiTableFlags_SizingStretchSame))
+			// Language, Theme & DPI Scale row (2 separate table rows -> exact Y alignment)
+			ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(sc(6.0f), sc(2.0f)));
+			if (ImGui::BeginTable("##lang_theme_scale_tbl", 3, ImGuiTableFlags_SizingStretchSame))
 			{
 				ImGui::TableNextRow();
+				ImGui::PushFont(fontSmall);
 				ImGui::TableSetColumnIndex(0);
-				ImGui::PushFont(fontSmall);
 				ImGui::TextColored(palette.textSecondary, "%s", tr.get("labelLanguage"));
-				ImGui::PopFont();
-
 				ImGui::TableSetColumnIndex(1);
-				ImGui::PushFont(fontSmall);
 				ImGui::TextColored(palette.textSecondary, "%s", tr.get("labelTheme"));
+				ImGui::TableSetColumnIndex(2);
+				ImGui::TextColored(palette.textSecondary, "%s", tr.get("labelUiScale"));
 				ImGui::PopFont();
 
 				ImGui::TableNextRow();
@@ -1525,6 +1641,30 @@ void UiRenderer::renderSettingsModal(const AppSettings& savedCfg, const Schedule
 					}
 					ImGui::EndCombo();
 				}
+
+				ImGui::TableSetColumnIndex(2);
+				ImGui::SetNextItemWidth(-1.0f);
+				std::string curScaleLbl = (editCfg.uiScalePercent == 0)
+					? std::string(tr.get("uiScaleAuto"))
+					: (std::to_string(editCfg.uiScalePercent) + "%");
+				if (ImGui::BeginCombo("##scale_combo", curScaleLbl.c_str()))
+				{
+					int scaleOpts[9] = { 0, 80, 90, 100, 110, 125, 150, 175, 200 };
+					for (int si = 0; si < 9; si++)
+					{
+						int optVal = scaleOpts[si];
+						std::string optLbl = (optVal == 0) ? std::string(tr.get("uiScaleAuto")) : (std::to_string(optVal) + "%");
+						if (ImGui::Selectable(optLbl.c_str(), editCfg.uiScalePercent == optVal))
+						{
+							editCfg.uiScalePercent = optVal;
+							if (cb.onUiScalePreview)
+							{
+								cb.onUiScalePreview(optVal);
+							}
+						}
+					}
+					ImGui::EndCombo();
+				}
 				ImGui::EndTable();
 			}
 			ImGui::PopStyleVar();
@@ -1555,13 +1695,14 @@ void UiRenderer::renderSettingsModal(const AppSettings& savedCfg, const Schedule
 					dirTxt = std::string(tr.get("dirLoading")) + " " + regName + "...";
 				}
 
+				float dirH = ImGui::GetFrameHeight() + sc(4.0f);
 				ImGui::PushStyleColor(ImGuiCol_ChildBg, bg);
 				ImGui::PushStyleColor(ImGuiCol_Border, br);
-				ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 0.0f));
-				ImGui::BeginChild("##dir_stat", ImVec2(-1.0f, 34.0f), true, ImGuiWindowFlags_NoScrollbar);
+				ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(sc(12.0f), 0.0f));
+				ImGui::BeginChild("##dir_stat", ImVec2(-1.0f, dirH), true, ImGuiWindowFlags_NoScrollbar);
 				ImGui::PushFont(fontSmall);
 				ImVec2 dts = ImGui::CalcTextSize(dirTxt.c_str());
-				ImGui::SetCursorPosY((34.0f - dts.y) * 0.5f);
+				ImGui::SetCursorPosY(std::floor((dirH - dts.y) * 0.5f));
 				ImGui::TextColored(tx, "%s", dirTxt.c_str());
 				ImGui::PopFont();
 				ImGui::EndChild();
@@ -1750,14 +1891,15 @@ void UiRenderer::renderSettingsModal(const AppSettings& savedCfg, const Schedule
 					if (i > 0) gListStr += " / ";
 					gListStr += ScheduleProcessor::formatGroupLabelForLang(detectedGroups[i].groupKey, detectedGroups[i].groupLabel, tr.getLanguage());
 				}
+				float detH = ImGui::GetFrameHeight() + sc(4.0f);
 				ImGui::PushStyleColor(ImGuiCol_ChildBg, palette.outageBg);
 				ImGui::PushStyleColor(ImGuiCol_Border, palette.outageBorder);
-				ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 0.0f));
-				ImGui::BeginChild("##det_q", ImVec2(-1.0f, 34.0f), true, ImGuiWindowFlags_NoScrollbar);
+				ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(sc(12.0f), 0.0f));
+				ImGui::BeginChild("##det_q", ImVec2(-1.0f, detH), true, ImGuiWindowFlags_NoScrollbar);
 				const char* pref = detectedGroups.size() > 1 ? tr.get("detectedGroupsMultiPrefix") : tr.get("detectedQueuePrefix");
 				std::string detFull = std::string(pref) + " " + gListStr;
 				ImVec2 detSz = ImGui::CalcTextSize(detFull.c_str());
-				ImGui::SetCursorPosY((34.0f - detSz.y) * 0.5f);
+				ImGui::SetCursorPosY(std::floor((detH - detSz.y) * 0.5f));
 				ImGui::TextColored(palette.outageText, "%s", detFull.c_str());
 				ImGui::EndChild();
 				ImGui::PopStyleVar();
@@ -1883,7 +2025,7 @@ void UiRenderer::renderSettingsModal(const AppSettings& savedCfg, const Schedule
 					preview.city = curReg.hasCity ? ScheduleProcessor::trim(cityBuf) : curReg.fixedCity;
 					preview.street = ScheduleProcessor::trim(streetBuf);
 					preview.house = ScheduleProcessor::trim(houseBuf);
-					if (cb.onTestNotification) cb.onTestNotification(false, preview);
+					if (cb.onTestNotification) cb.onTestNotification(0, preview);
 					testOutageFeedbackUntil = GetTickCount64() + 3000ULL;
 				}
 				if (GetTickCount64() < testOutageFeedbackUntil)
@@ -1977,22 +2119,73 @@ void UiRenderer::renderSettingsModal(const AppSettings& savedCfg, const Schedule
 					preview.city = curReg.hasCity ? ScheduleProcessor::trim(cityBuf) : curReg.fixedCity;
 					preview.street = ScheduleProcessor::trim(streetBuf);
 					preview.house = ScheduleProcessor::trim(houseBuf);
-					if (cb.onTestNotification) cb.onTestNotification(true, preview);
+					if (cb.onTestNotification) cb.onTestNotification(1, preview);
 					testRestoreFeedbackUntil = GetTickCount64() + 3000ULL;
 				}
 				if (GetTickCount64() < testRestoreFeedbackUntil)
 				{
-					ImGui::SameLine(0, 10.0f);
+					ImGui::SameLine(0, sc(10.0f));
 					ImGui::TextColored(hexColor(0x22c55e), "%s", tr.get("testNotifySent"));
 				}
-				ImGui::Unindent(22.0f);
+				ImGui::Unindent(sc(22.0f));
 			}
 
 			ImGui::Spacing();
 			ImGui::Separator();
 			ImGui::Spacing();
 
-			// 3. Tray & Autostart
+			// 3. Schedule Change Notifications
+			ImGui::Checkbox(tr.get("toggleScheduleChangeNotify"), &editCfg.scheduleChangeNotifyEnabled);
+			if (editCfg.scheduleChangeNotifyEnabled)
+			{
+				ImGui::Indent(sc(22.0f));
+				ImGui::Checkbox(tr.get("toggleScheduleChangeSound"), &editCfg.scheduleChangeSoundEnabled);
+				if (editCfg.scheduleChangeSoundEnabled)
+				{
+					std::string csName = editCfg.scheduleChangeSoundFile.empty() ? std::string(tr.get("soundChangeDefaultLabel")) : getFileBasename(editCfg.scheduleChangeSoundFile);
+					ImGui::AlignTextToFramePadding();
+					ImGui::TextColored(palette.textMuted, "%s", csName.c_str());
+					ImGui::SameLine(0, sc(8.0f));
+					if (ImGui::SmallButton((std::string(tr.get("btnPickSound")) + "##pick_chg").c_str()))
+					{
+						if (cb.onPickSoundFile)
+						{
+							std::string picked = cb.onPickSoundFile(editCfg.language);
+							if (!picked.empty()) editCfg.scheduleChangeSoundFile = picked;
+						}
+					}
+					if (!editCfg.scheduleChangeSoundFile.empty())
+					{
+						ImGui::SameLine(0, sc(6.0f));
+						if (ImGui::SmallButton((std::string(tr.get("btnClearSound")) + "##clr_chg").c_str()))
+						{
+							editCfg.scheduleChangeSoundFile.clear();
+						}
+					}
+				}
+
+				if (ImGui::Button(tr.get("btnTestChangeNotify")))
+				{
+					AppSettings preview = editCfg;
+					preview.city = curReg.hasCity ? ScheduleProcessor::trim(cityBuf) : curReg.fixedCity;
+					preview.street = ScheduleProcessor::trim(streetBuf);
+					preview.house = ScheduleProcessor::trim(houseBuf);
+					if (cb.onTestNotification) cb.onTestNotification(2, preview);
+					testChangeFeedbackUntil = GetTickCount64() + 3000ULL;
+				}
+				if (GetTickCount64() < testChangeFeedbackUntil)
+				{
+					ImGui::SameLine(0, sc(10.0f));
+					ImGui::TextColored(hexColor(0x22c55e), "%s", tr.get("testNotifySent"));
+				}
+				ImGui::Unindent(sc(22.0f));
+			}
+
+			ImGui::Spacing();
+			ImGui::Separator();
+			ImGui::Spacing();
+
+			// 4. Tray & Autostart
 			ImGui::Checkbox(tr.get("toggleMinimizeTray"), &editCfg.minimizeToTray);
 			ImGui::Checkbox(tr.get("toggleAutoStart"), &editCfg.autoStart);
 
@@ -2012,22 +2205,28 @@ void UiRenderer::renderSettingsModal(const AppSettings& savedCfg, const Schedule
 			ImGui::Spacing();
 
 			const char* saveLbl = modalRequiredFirstRun ? tr.get("btnSaveFirstRun") : tr.get("btnSaveSettings");
-			float saveW = ImGui::CalcTextSize(saveLbl).x + 32.0f;
-			float cancelW = modalRequiredFirstRun ? 0.0f : (ImGui::CalcTextSize(tr.get("btnCancel")).x + 28.0f);
-			float btnTotalW = saveW + (modalRequiredFirstRun ? 0.0f : (cancelW + 8.0f));
+			float saveW = ImGui::CalcTextSize(saveLbl).x + sc(32.0f);
+			float cancelW = modalRequiredFirstRun ? 0.0f : (ImGui::CalcTextSize(tr.get("btnCancel")).x + sc(28.0f));
+			float btnGap = sc(8.0f);
+			float actBtnH = ImGui::GetFrameHeight() + sc(6.0f);
+			float btnTotalW = saveW + (modalRequiredFirstRun ? 0.0f : (cancelW + btnGap));
 			ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - btnTotalW);
 
 			if (!modalRequiredFirstRun)
 			{
-				if (ImGui::Button(tr.get("btnCancel"), ImVec2(cancelW, 36.0f)))
+				if (ImGui::Button(tr.get("btnCancel"), ImVec2(cancelW, actBtnH)))
 				{
 					tr.setLanguage(originalLang);
 					applyTheme(originalTheme);
+					if (editCfg.uiScalePercent != originalScalePercent && cb.onUiScalePreview)
+					{
+						cb.onUiScalePreview(originalScalePercent);
+					}
 					modalOpen = false;
 					ImGui::CloseCurrentPopup();
 					if (cb.onModalOpenChanged) cb.onModalOpenChanged(false);
 				}
-				ImGui::SameLine(0, 8.0f);
+				ImGui::SameLine(0, btnGap);
 			}
 
 			bool canSave = !ScheduleProcessor::trim(streetBuf).empty() &&
@@ -2038,7 +2237,7 @@ void UiRenderer::renderSettingsModal(const AppSettings& savedCfg, const Schedule
 			ImGui::PushStyleColor(ImGuiCol_Button, palette.yellow);
 			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, palette.yellowHover);
 			ImGui::PushStyleColor(ImGuiCol_Text, hexColor(0x16181d));
-			if (ImGui::Button(saveLbl, ImVec2(saveW, 36.0f)))
+			if (ImGui::Button(saveLbl, ImVec2(saveW, actBtnH)))
 			{
 				editCfg.city = curReg.hasCity ? ScheduleProcessor::trim(cityBuf) : curReg.fixedCity;
 				editCfg.street = ScheduleProcessor::trim(streetBuf);

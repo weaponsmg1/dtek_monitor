@@ -58,8 +58,9 @@ public:
 	std::function<void(const std::string&, bool)> onRequestDirectory;
 	std::function<void(const std::string&, const std::string&, const std::string&)> onRequestHouses;
 	std::function<std::string(const std::string&)> onPickSoundFile;
-	std::function<void(bool, const AppSettings&)> onTestNotification;
+	std::function<void(int, const AppSettings&)> onTestNotification;
 	std::function<void(bool)> onModalOpenChanged;
+	std::function<void(int)> onUiScalePreview;
 };
 
 class UiRenderer
@@ -71,6 +72,7 @@ private:
 	ImFont* fontTitle;
 	ImFont* fontGrid;
 	float uiScale;
+	std::string currentThemeName;
 	ThemePalette palette;
 
 	bool modalOpen;
@@ -79,6 +81,7 @@ private:
 	AppSettings editCfg;
 	std::string originalLang;
 	std::string originalTheme;
+	int originalScalePercent;
 
 	char cityBuf[256];
 	char streetBuf[256];
@@ -105,7 +108,9 @@ private:
 
 	unsigned long long testOutageFeedbackUntil;
 	unsigned long long testRestoreFeedbackUntil;
+	unsigned long long testChangeFeedbackUntil;
 
+	float sc(float v) const;
 	void drawLightningBolt(ImDrawList* dl, ImVec2 center, float size, ImU32 color) const;
 	void drawSlotIcon(ImDrawList* dl, ImVec2 center, float size, const std::string& state) const;
 	void drawLogoBadge(ImDrawList* dl, ImVec2 pos, float size) const;
@@ -126,6 +131,7 @@ public:
 
 	void initFonts(ImGuiIO& io, float dpiScale = 1.0f);
 	void applyTheme(const std::string& themeName);
+	void reapplyCurrentTheme();
 	const ThemePalette& getPalette() const;
 
 	void setConfigPathDisplay(const std::string& pathUtf8);

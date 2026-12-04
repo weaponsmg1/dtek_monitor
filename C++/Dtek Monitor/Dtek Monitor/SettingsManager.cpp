@@ -77,6 +77,7 @@ static void parseSettingsJson(const Json& j, AppSettings& s)
 	if (j.contains("autoStart") && j["autoStart"].is_boolean()) s.autoStart = j["autoStart"].get<bool>();
 	if (j.contains("language") && j["language"].is_string()) s.language = j["language"].get<std::string>();
 	if (j.contains("theme") && j["theme"].is_string()) s.theme = j["theme"].get<std::string>();
+	if (j.contains("uiScalePercent") && j["uiScalePercent"].is_number_integer()) s.uiScalePercent = j["uiScalePercent"].get<int>();
 	if (j.contains("notificationsEnabled") && j["notificationsEnabled"].is_boolean()) s.notificationsEnabled = j["notificationsEnabled"].get<bool>();
 	if (j.contains("notifyMinutesBefore") && j["notifyMinutesBefore"].is_number_integer()) s.notifyMinutesBefore = j["notifyMinutesBefore"].get<int>();
 	if (j.contains("notifySoundEnabled") && j["notifySoundEnabled"].is_boolean()) s.notifySoundEnabled = j["notifySoundEnabled"].get<bool>();
@@ -86,6 +87,9 @@ static void parseSettingsJson(const Json& j, AppSettings& s)
 	if (j.contains("restoreNotifySoundEnabled") && j["restoreNotifySoundEnabled"].is_boolean()) s.restoreNotifySoundEnabled = j["restoreNotifySoundEnabled"].get<bool>();
 	if (j.contains("restoreNotifySoundFile") && j["restoreNotifySoundFile"].is_string()) s.restoreNotifySoundFile = j["restoreNotifySoundFile"].get<std::string>();
 	if (j.contains("restoreNotifyGroupMode") && j["restoreNotifyGroupMode"].is_string()) s.restoreNotifyGroupMode = j["restoreNotifyGroupMode"].get<std::string>();
+	if (j.contains("scheduleChangeNotifyEnabled") && j["scheduleChangeNotifyEnabled"].is_boolean()) s.scheduleChangeNotifyEnabled = j["scheduleChangeNotifyEnabled"].get<bool>();
+	if (j.contains("scheduleChangeSoundEnabled") && j["scheduleChangeSoundEnabled"].is_boolean()) s.scheduleChangeSoundEnabled = j["scheduleChangeSoundEnabled"].get<bool>();
+	if (j.contains("scheduleChangeSoundFile") && j["scheduleChangeSoundFile"].is_string()) s.scheduleChangeSoundFile = j["scheduleChangeSoundFile"].get<std::string>();
 
 	if (s.refreshMinutes < 2) s.refreshMinutes = 2;
 	if (s.refreshMinutes > 120) s.refreshMinutes = 120;
@@ -95,6 +99,7 @@ static void parseSettingsJson(const Json& j, AppSettings& s)
 	if (s.restoreNotifyMinutesBefore > 180) s.restoreNotifyMinutesBefore = 180;
 	if (s.language != "en") s.language = "uk";
 	if (s.theme != "light") s.theme = "dark";
+	if (s.uiScalePercent != 0 && (s.uiScalePercent < 75 || s.uiScalePercent > 200)) s.uiScalePercent = 0;
 	if (s.displayGroupMode.empty()) s.displayGroupMode = "all";
 	if (s.notifyGroupMode.empty()) s.notifyGroupMode = "all";
 	if (s.restoreNotifyGroupMode.empty()) s.restoreNotifyGroupMode = "all";
@@ -154,6 +159,7 @@ bool SettingsManager::saveSettings(const AppSettings& settings)
 	j["autoStart"] = settings.autoStart;
 	j["language"] = settings.language;
 	j["theme"] = settings.theme;
+	j["uiScalePercent"] = settings.uiScalePercent;
 	j["notificationsEnabled"] = settings.notificationsEnabled;
 	j["notifyMinutesBefore"] = settings.notifyMinutesBefore;
 	j["notifySoundEnabled"] = settings.notifySoundEnabled;
@@ -163,6 +169,9 @@ bool SettingsManager::saveSettings(const AppSettings& settings)
 	j["restoreNotifySoundEnabled"] = settings.restoreNotifySoundEnabled;
 	j["restoreNotifySoundFile"] = settings.restoreNotifySoundFile;
 	j["restoreNotifyGroupMode"] = settings.restoreNotifyGroupMode;
+	j["scheduleChangeNotifyEnabled"] = settings.scheduleChangeNotifyEnabled;
+	j["scheduleChangeSoundEnabled"] = settings.scheduleChangeSoundEnabled;
+	j["scheduleChangeSoundFile"] = settings.scheduleChangeSoundFile;
 
 	setWindowsAutoStart(settings.autoStart);
 

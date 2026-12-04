@@ -86,7 +86,7 @@
     <Link>
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>d3d11.lib;dxgi.lib;winmm.lib;comdlg32.lib;shell32.lib;ole32.lib;advapi32.lib;shlwapi.lib;version.lib;$(ProjectDir)vendor\webview2\x86\WebView2LoaderStatic.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>d3d9.lib;winmm.lib;comdlg32.lib;shell32.lib;ole32.lib;advapi32.lib;shlwapi.lib;version.lib;$(ProjectDir)vendor\webview2\x86\WebView2LoaderStatic.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
 
@@ -108,7 +108,7 @@
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>false</GenerateDebugInformation>
-      <AdditionalDependencies>d3d11.lib;dxgi.lib;winmm.lib;comdlg32.lib;shell32.lib;ole32.lib;advapi32.lib;shlwapi.lib;version.lib;$(ProjectDir)vendor\webview2\x86\WebView2LoaderStatic.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>d3d9.lib;winmm.lib;comdlg32.lib;shell32.lib;ole32.lib;advapi32.lib;shlwapi.lib;version.lib;$(ProjectDir)vendor\webview2\x86\WebView2LoaderStatic.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
 
@@ -126,7 +126,7 @@
     <Link>
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>d3d11.lib;dxgi.lib;winmm.lib;comdlg32.lib;shell32.lib;ole32.lib;advapi32.lib;shlwapi.lib;version.lib;$(ProjectDir)vendor\webview2\x64\WebView2LoaderStatic.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>d3d9.lib;winmm.lib;comdlg32.lib;shell32.lib;ole32.lib;advapi32.lib;shlwapi.lib;version.lib;$(ProjectDir)vendor\webview2\x64\WebView2LoaderStatic.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
 
@@ -148,7 +148,7 @@
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>false</GenerateDebugInformation>
-      <AdditionalDependencies>d3d11.lib;dxgi.lib;winmm.lib;comdlg32.lib;shell32.lib;ole32.lib;advapi32.lib;shlwapi.lib;version.lib;$(ProjectDir)vendor\webview2\x64\WebView2LoaderStatic.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>d3d9.lib;winmm.lib;comdlg32.lib;shell32.lib;ole32.lib;advapi32.lib;shlwapi.lib;version.lib;$(ProjectDir)vendor\webview2\x64\WebView2LoaderStatic.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
 
@@ -166,7 +166,7 @@
     <ClInclude Include="vendor\imgui\imconfig.h" />
     <ClInclude Include="vendor\imgui\imgui_internal.h" />
     <ClInclude Include="vendor\imgui\imgui_impl_win32.h" />
-    <ClInclude Include="vendor\imgui\imgui_impl_dx11.h" />
+    <ClInclude Include="vendor\imgui\imgui_impl_dx9.h" />
     <ClInclude Include="vendor\json\json.hpp" />
     <ClInclude Include="vendor\webview2\WebView2.h" />
   </ItemGroup>
@@ -186,7 +186,7 @@
     <ClCompile Include="vendor\imgui\imgui_tables.cpp" />
     <ClCompile Include="vendor\imgui\imgui_widgets.cpp" />
     <ClCompile Include="vendor\imgui\imgui_impl_win32.cpp" />
-    <ClCompile Include="vendor\imgui\imgui_impl_dx11.cpp" />
+    <ClCompile Include="vendor\imgui\imgui_impl_dx9.cpp" />
   </ItemGroup>
 
   <ItemGroup>
