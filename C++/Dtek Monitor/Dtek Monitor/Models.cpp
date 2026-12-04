@@ -23,6 +23,7 @@ AppSettings::AppSettings()
 	autoStart = false;
 	language = "uk";
 	theme = "dark";
+	uiScalePercent = 0;
 	notificationsEnabled = true;
 	notifyMinutesBefore = 10;
 	notifySoundEnabled = true;
@@ -32,6 +33,9 @@ AppSettings::AppSettings()
 	restoreNotifySoundEnabled = true;
 	restoreNotifySoundFile = "";
 	restoreNotifyGroupMode = "all";
+	scheduleChangeNotifyEnabled = true;
+	scheduleChangeSoundEnabled = true;
+	scheduleChangeSoundFile = "";
 }
 
 bool AppSettings::isComplete() const

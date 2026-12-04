@@ -27,8 +27,8 @@ Grab the portable `.exe` from [Releases](https://github.com/weaponsmg1/dtek_moni
 - First-run address picker with live DTEK autocomplete (city, street, building) saved to `dtek_monitor_settings.json` next to the `.exe`.
 - If an address has two DTEK queues, you can view both or pick one — and configure notifications for either both or a single queue.
 - Shows today's and tomorrow's schedules (once published by DTEK) and updates automatically at midnight.
-- Separate optional Windows notifications for power-OFF and power-ON (on time or 5, 10, 15 min / custom minutes before), each with its own built-in or custom sound.
-- Minimizes to system tray, optional Windows startup, dark & light themes, Ukrainian and English UI.
+- Separate optional Windows notifications for power-OFF, power-ON, and schedule changes, each with its own built-in or custom sound.
+- Minimizes to system tray, optional Windows startup, adjustable UI scale (DPI), dark & light themes, Ukrainian and English UI.
 
 ## Build from source
 

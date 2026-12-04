@@ -40,6 +40,7 @@ public:
 	bool autoStart;
 	std::string language;
 	std::string theme;
+	int uiScalePercent; // 0 = auto (system DPI), or 75..200
 	bool notificationsEnabled;
 	int notifyMinutesBefore;
 	bool notifySoundEnabled;
@@ -49,6 +50,9 @@ public:
 	bool restoreNotifySoundEnabled;
 	std::string restoreNotifySoundFile;
 	std::string restoreNotifyGroupMode;
+	bool scheduleChangeNotifyEnabled;
+	bool scheduleChangeSoundEnabled;
+	std::string scheduleChangeSoundFile;
 
 	AppSettings();
 	bool isComplete() const;
