@@ -983,22 +983,30 @@ void UiRenderer::renderModernBentoRow(const AddressProfile& profile, const Sched
 				ImGui::PopFont();
 
 				ImGui::PushFont(fontSmall);
+				ImGui::PushTextWrapPos(0.0f);
 				if (isOutage && !data.currentOutage.reason.empty())
 				{
 					ImGui::TextWrapped("%s", data.currentOutage.reason.c_str());
 				}
 				else if (isSchedOffNow)
 				{
-					ImGui::TextColored(palette.outageText, "%s %s", tr.get("statusRestoreBySchedule"), trans.nextChangeTime.c_str());
+					ImGui::PushStyleColor(ImGuiCol_Text, palette.outageText);
+					ImGui::TextWrapped("%s %s", tr.get("statusRestoreBySchedule"), trans.nextChangeTime.c_str());
+					ImGui::PopStyleColor();
 				}
 				else if (!data.currentOutage.updateTimestamp.empty())
 				{
-					ImGui::TextColored(palette.textMuted, "%s %s", tr.get("statusUpdatedAt"), data.currentOutage.updateTimestamp.c_str());
+					ImGui::PushStyleColor(ImGuiCol_Text, palette.textMuted);
+					ImGui::TextWrapped("%s %s", tr.get("statusUpdatedAt"), data.currentOutage.updateTimestamp.c_str());
+					ImGui::PopStyleColor();
 				}
 				else
 				{
-					ImGui::TextColored(palette.textMuted, "%s", tr.get("statusNoOutagesSoon"));
+					ImGui::PushStyleColor(ImGuiCol_Text, palette.textMuted);
+					ImGui::TextWrapped("%s", tr.get("statusNoOutagesSoon"));
+					ImGui::PopStyleColor();
 				}
+				ImGui::PopTextWrapPos();
 				ImGui::PopFont();
 			}
 			ImGui::EndGroup();
