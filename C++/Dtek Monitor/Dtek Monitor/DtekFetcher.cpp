@@ -255,6 +255,46 @@ public:
 	}
 };
 
+class NavCompletedHandler : public ICoreWebView2NavigationCompletedEventHandler
+{
+private:
+	std::atomic<ULONG> refCount;
+	std::function<HRESULT(ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*)> fn;
+
+public:
+	NavCompletedHandler(std::function<HRESULT(ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*)> cb) : refCount(1), fn(cb)
+	{
+	}
+
+	HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override
+	{
+		if (riid == IID_IUnknown || riid == IID_ICoreWebView2NavigationCompletedEventHandler)
+		{
+			*ppv = this;
+			AddRef();
+			return S_OK;
+		}
+		*ppv = nullptr;
+		return E_NOINTERFACE;
+	}
+
+	ULONG STDMETHODCALLTYPE AddRef() override
+	{
+		return ++refCount;
+	}
+	ULONG STDMETHODCALLTYPE Release() override
+	{
+		ULONG c = --refCount;
+		if (c == 0) delete this;
+		return c;
+	}
+
+	HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2* sender, ICoreWebView2NavigationCompletedEventArgs* args) override
+	{
+		return fn(sender, args);
+	}
+};
+
 static const char* JS_EXTRACT_HELPER = R"JS(
 function extractJsonAssignment(text, marker) {
   var idx = text.indexOf(marker);
@@ -297,6 +337,7 @@ DtekFetcher::DtekFetcher()
 	webview = nullptr;
 	webMessageToken.value = 0;
 	resourceFilterToken.value = 0;
+	navCompletedToken.value = 0;
 	initializing = false;
 	ready = false;
 	blockHeavyAssets = true;
@@ -308,6 +349,7 @@ DtekFetcher::DtekFetcher()
 	waitingForPage = false;
 	waitingForScriptResult = false;
 	verificationShown = false;
+	verificationProbePending = false;
 	taskStartTick = 0;
 	lastPollTick = 0;
 	pendingForceReload = false;
@@ -382,6 +424,7 @@ void DtekFetcher::releaseIdleWebView()
 	{
 		webview->remove_WebMessageReceived(webMessageToken);
 		webview->remove_WebResourceRequested(resourceFilterToken);
+		webview->remove_NavigationCompleted(navCompletedToken);
 		webview->Release();
 		webview = nullptr;
 	}
@@ -427,6 +470,7 @@ void DtekFetcher::resetAfterResume()
 	waitingForPage = false;
 	waitingForScriptResult = false;
 	verificationShown = false;
+	verificationProbePending = false;
 	directoryRetryAtTick = 0;
 	directoryRetryCount = 0;
 	loadedAtTick = 0;
@@ -449,9 +493,11 @@ void DtekFetcher::emitStatus(const std::string& stage, const std::string& messag
 void DtekFetcher::finishTaskWithError(const std::string& err)
 {
 	TaskKind finished = activeTask;
+	std::string finishedAddrId = pendingProfile.id;
 	activeTask = TASK_NONE;
 	waitingForPage = false;
 	waitingForScriptResult = false;
+	verificationProbePending = false;
 	lastActivityTick = GetTickCount64();
 
 	if (verificationShown && helperHwnd)
@@ -469,7 +515,7 @@ void DtekFetcher::finishTaskWithError(const std::string& err)
 
 	if (finished == TASK_SCHEDULE && onScheduleDone)
 	{
-		onScheduleDone(false, "", err);
+		onScheduleDone(finishedAddrId, false, "", err);
 	}
 	else if (finished == TASK_DIRECTORY)
 	{
@@ -617,6 +663,34 @@ void DtekFetcher::attachWebViewHandlers()
 	});
 	webview->add_WebMessageReceived(msgHandler, &webMessageToken);
 	msgHandler->Release();
+
+	auto* navHandler = new NavCompletedHandler([this](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs* args) -> HRESULT
+	{
+		if (!args || !waitingForPage || activeTask == TASK_NONE)
+		{
+			return S_OK;
+		}
+		BOOL isSuccess = FALSE;
+		args->get_IsSuccess(&isSuccess);
+		if (!isSuccess)
+		{
+			COREWEBVIEW2_WEB_ERROR_STATUS errStatus = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
+			args->get_WebErrorStatus(&errStatus);
+			// Ignore canceled navigations caused by starting a new navigation
+			if (errStatus == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED)
+			{
+				return S_OK;
+			}
+			// Any network / DNS / offline / timeout failure must fail cleanly without opening an empty window!
+			if (!helperVisible || verificationShown)
+			{
+				finishTaskWithError(u8"Немає підключення до інтернету або сайт ДТЕК недоступний.");
+			}
+		}
+		return S_OK;
+	});
+	webview->add_NavigationCompleted(navHandler, &navCompletedToken);
+	navHandler->Release();
 }
 
 void DtekFetcher::navigateForRegion(const RegionInfo& region)
@@ -635,6 +709,7 @@ void DtekFetcher::navigateForRegion(const RegionInfo& region)
 	waitingForPage = true;
 	waitingForScriptResult = false;
 	verificationShown = false;
+	verificationProbePending = false;
 	taskStartTick = GetTickCount64();
 	lastPollTick = 0;
 }
@@ -649,25 +724,6 @@ void DtekFetcher::startPendingTask()
 	RegionInfo region = ScheduleProcessor::getRegionById(pendingRegionId);
 	std::string curKyivDate = ScheduleProcessor::getCurrentKyivDateTime().isoDate;
 	ULONGLONG now = GetTickCount64();
-
-	// Scheduled auto-retry for address directory (up to 5 total attempts)
-	if (directoryRetryAtTick > 0 && activeTask == TASK_NONE && now >= directoryRetryAtTick)
-	{
-		directoryRetryAtTick = 0;
-		pendingRegionId = directoryRetryRegionId;
-		pendingForceReload = true;
-		activeTask = TASK_DIRECTORY;
-		lastActivityTick = now;
-		if (!ready)
-		{
-			ensureWebView();
-		}
-		else
-		{
-			startPendingTask();
-		}
-		return;
-	}
 
 	bool needNavigate = pendingForceReload ||
 		(loadedRegionId != region.id) ||
@@ -686,11 +742,11 @@ void DtekFetcher::startPendingTask()
 	}
 }
 
-void DtekFetcher::requestSchedule(const AppSettings& settings, bool forceReload)
+void DtekFetcher::requestSchedule(const AddressProfile& profile, bool forceReload)
 {
 	directoryRetryAtTick = 0;
-	pendingSettings = settings;
-	pendingRegionId = settings.region;
+	pendingProfile = profile;
+	pendingRegionId = profile.region;
 	pendingForceReload = forceReload;
 	activeTask = TASK_SCHEDULE;
 	lastActivityTick = GetTickCount64();
@@ -914,9 +970,9 @@ void DtekFetcher::runActiveExtractionScript()
 		emitStatus("parsing", u8"Отримання графіка та статусу...");
 		Json cfg;
 		cfg["hasCity"] = region.hasCity;
-		cfg["city"] = pendingSettings.city;
-		cfg["street"] = pendingSettings.street;
-		cfg["house"] = pendingSettings.house;
+		cfg["city"] = pendingProfile.city;
+		cfg["street"] = pendingProfile.street;
+		cfg["house"] = pendingProfile.house;
 
 		js = std::string("(async function(){ var cfg = ") + cfg.dump() + ";" + JS_EXTRACT_HELPER + R"JS(
   var fact = null, preset = null, streets = null;
@@ -1116,6 +1172,7 @@ void DtekFetcher::handleWebMessage(const std::string& jsonMsg)
 
 	if (kind == "schedule")
 	{
+		std::string finishedAddrId = pendingProfile.id;
 		activeTask = TASK_NONE;
 		bool hasData = (msg.contains("fact") && msg["fact"].is_object()) || (msg.contains("ajax") && msg["ajax"].is_object());
 		if (!hasData)
@@ -1123,16 +1180,80 @@ void DtekFetcher::handleWebMessage(const std::string& jsonMsg)
 			emitStatus("error", u8"Не вдалося знайти дані графіка на сторінці ДТЕК.");
 			if (onScheduleDone)
 			{
-				onScheduleDone(false, "", u8"Не вдалося знайти дані графіка на сторінці ДТЕК.");
+				onScheduleDone(finishedAddrId, false, "", u8"Не вдалося знайти дані графіка на сторінці ДТЕК.");
 			}
 			return;
 		}
 		emitStatus("ready", "");
 		if (onScheduleDone)
 		{
-			onScheduleDone(true, msg.dump(), "");
+			onScheduleDone(finishedAddrId, true, msg.dump(), "");
 		}
 	}
+}
+
+void DtekFetcher::probeVerificationOrOffline()
+{
+	if (!webview || !waitingForPage || activeTask == TASK_NONE || verificationProbePending)
+	{
+		return;
+	}
+	verificationProbePending = true;
+
+	static const char* PROBE_JS = R"JS(
+(function() {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'offline';
+    var href = String(window.location.href || '');
+    if (!href || href === 'about:blank' || href.indexOf('chrome-error://') === 0 || href.indexOf('edge://') === 0 || href.indexOf('http') !== 0) {
+      return 'offline';
+    }
+    var bodyText = (document.body && document.body.innerText) ? document.body.innerText.trim() : '';
+    var htmlLen = (document.documentElement && document.documentElement.innerHTML) ? document.documentElement.innerHTML.length : 0;
+    if (bodyText.length === 0 && htmlLen < 400) {
+      return 'empty';
+    }
+    return 'challenge';
+  } catch (e) {
+    return 'offline';
+  }
+})();
+)JS";
+
+	std::wstring wJs = ScheduleProcessor::utf8ToWide(PROBE_JS);
+	auto* handler = new ExecScriptHandler([this](HRESULT hr, LPCWSTR result) -> HRESULT
+	{
+		verificationProbePending = false;
+		if (!waitingForPage || activeTask == TASK_NONE)
+		{
+			return S_OK;
+		}
+		std::wstring res = (SUCCEEDED(hr) && result) ? std::wstring(result) : L"";
+		if (res == L"\"challenge\"")
+		{
+			verificationShown = true;
+			blockHeavyAssets = false;
+			helperVisible = true;
+			emitStatus("verification", u8"Сайт ДТЕК запросив перевірку. Пройдіть її у відкритому вікні — дані зчитаються автоматично.");
+			if (helperHwnd)
+			{
+				ShowWindow(helperHwnd, SW_SHOW);
+				SetForegroundWindow(helperHwnd);
+			}
+			if (webview)
+			{
+				webview->Reload();
+			}
+		}
+		else
+		{
+			// Offline, DNS failure, or blank/error page — never pop up an empty window!
+			finishTaskWithError(u8"Немає підключення до інтернету або сайт ДТЕК не відповідає.");
+		}
+		return S_OK;
+	});
+	webview->ExecuteScript(wJs.c_str(), handler);
+	handler->Release();
 }
 
 void DtekFetcher::tick()
@@ -1165,21 +1286,9 @@ void DtekFetcher::tick()
 			lastPollTick = now;
 			pollPageReady();
 		}
-		if (!verificationShown && (now - taskStartTick) > 12000ULL)
+		if (!verificationShown && !verificationProbePending && (now - taskStartTick) > 12000ULL)
 		{
-			verificationShown = true;
-			blockHeavyAssets = false;
-			helperVisible = true;
-			emitStatus("verification", u8"Сайт ДТЕК запросив перевірку. Пройдіть її у відкритому вікні — дані зчитаються автоматично.");
-			if (helperHwnd)
-			{
-				ShowWindow(helperHwnd, SW_SHOW);
-				SetForegroundWindow(helperHwnd);
-			}
-			if (webview)
-			{
-				webview->Reload();
-			}
+			probeVerificationOrOffline();
 		}
 		if (verificationShown && (now - taskStartTick) > 180000ULL)
 		{

@@ -20,7 +20,7 @@ public:
 	};
 
 	std::function<void(const std::string&, const std::string&)> onStatus;
-	std::function<void(bool, const std::string&, const std::string&)> onScheduleDone;
+	std::function<void(const std::string&, bool, const std::string&, const std::string&)> onScheduleDone;
 	std::function<void(bool, const AddressDirectory&, const std::string&)> onDirectoryDone;
 	std::function<void(bool, const std::vector<std::string>&, const std::map<std::string, HouseGroupEntry>&, const std::string&)> onHousesDone;
 
@@ -34,6 +34,7 @@ private:
 	ICoreWebView2* webview;
 	EventRegistrationToken webMessageToken;
 	EventRegistrationToken resourceFilterToken;
+	EventRegistrationToken navCompletedToken;
 
 	bool initializing;
 	bool ready;
@@ -50,10 +51,11 @@ private:
 	bool waitingForPage;
 	bool waitingForScriptResult;
 	bool verificationShown;
+	bool verificationProbePending;
 	ULONGLONG taskStartTick;
 	ULONGLONG lastPollTick;
 
-	AppSettings pendingSettings;
+	AddressProfile pendingProfile;
 	std::string pendingRegionId;
 	std::string pendingCity;
 	std::string pendingStreet;
@@ -72,6 +74,7 @@ private:
 	void startPendingTask();
 	void navigateForRegion(const RegionInfo& region);
 	void pollPageReady();
+	void probeVerificationOrOffline();
 	void runActiveExtractionScript();
 	void handleWebMessage(const std::string& jsonMsg);
 	void emitStatus(const std::string& stage, const std::string& message);
@@ -88,7 +91,7 @@ public:
 	void setKeepAlive(bool keep);
 	bool isBusy() const;
 
-	void requestSchedule(const AppSettings& settings, bool forceReload);
+	void requestSchedule(const AddressProfile& profile, bool forceReload);
 	void requestDirectory(const std::string& regionId);
 	void requestHouses(const std::string& regionId, const std::string& city, const std::string& street);
 	void openLiveSite(const std::string& regionId);

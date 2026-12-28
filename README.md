@@ -24,10 +24,10 @@ Grab the portable `.exe` from [Releases](https://github.com/weaponsmg1/dtek_moni
 
 - Tiny portable file (~1 MB) that uses very little memory in the background.
 - Works across all DTEK regions in Ukraine: Kyiv, Kyiv Oblast, Odesa, Dnipro, and Donetsk regions.
-- First-run address picker with live DTEK autocomplete (city, street, building) saved to `dtek_monitor_settings.json` next to the `.exe`.
-- If an address has two DTEK queues, you can view both or pick one — and configure notifications for either both or a single queue.
-- Shows today's and tomorrow's schedules (once published by DTEK) and updates automatically at midnight.
-- Separate optional Windows notifications for power-OFF, power-ON, and schedule changes, each with its own built-in or custom sound.
+- **Multi-address monitoring**: add multiple streets/buildings (even across different DTEK regions) with custom labels (e.g., Home, Office) and live power status in the sidebar.
+- **Per-address notifications & sounds**: configure separate Windows alerts for power-OFF, power-ON, and schedule changes independently for each address, with built-in or custom audio files.
+- Modern dashboard with live countdown, daily power donut chart, and 24-hour visual bar schedule for today and tomorrow (auto-updates at midnight).
+- If an address has multiple DTEK queues, view all of them or pick a specific one — and filter notifications per queue.
 - Minimizes to system tray, optional Windows startup, adjustable UI scale (DPI), dark & light themes, Ukrainian and English UI.
 
 ## Build from source

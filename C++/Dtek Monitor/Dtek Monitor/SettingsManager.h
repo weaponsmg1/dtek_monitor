@@ -26,8 +26,8 @@ public:
 	bool loadDirectoryCache(const std::string& regionId, AddressDirectory& outDir) const;
 	void saveDirectoryCache(const AddressDirectory& dir) const;
 
-	bool loadScheduleCache(const AppSettings& settings, std::string& outRawJson) const;
-	void saveScheduleCache(const AppSettings& settings, const std::string& rawJson) const;
+	bool loadScheduleCache(const AddressProfile& profile, std::string& outRawJson) const;
+	void saveScheduleCache(const AddressProfile& profile, const std::string& rawJson) const;
 
 	bool getWindowsAutoStart() const;
 	void setWindowsAutoStart(bool enabled) const;

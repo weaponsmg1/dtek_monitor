@@ -9,8 +9,10 @@
 
 using Json = nlohmann::json;
 
-AppSettings::AppSettings()
+AddressProfile::AddressProfile()
 {
+	id = "addr_1";
+	label = "";
 	region = "krem";
 	city = "";
 	street = "";
@@ -18,12 +20,6 @@ AppSettings::AppSettings()
 	fallbackGroup = "";
 	displayGroupMode = "all";
 	notifyGroupMode = "all";
-	refreshMinutes = 10;
-	minimizeToTray = true;
-	autoStart = false;
-	language = "uk";
-	theme = "dark";
-	uiScalePercent = 0;
 	notificationsEnabled = true;
 	notifyMinutesBefore = 10;
 	notifySoundEnabled = true;
@@ -38,13 +34,141 @@ AppSettings::AppSettings()
 	scheduleChangeSoundFile = "";
 }
 
-bool AppSettings::isComplete() const
+bool AddressProfile::isComplete() const
 {
 	RegionInfo reg = ScheduleProcessor::getRegionById(region);
 	bool cityOk = !reg.hasCity || !ScheduleProcessor::trim(city).empty();
 	bool streetOk = !ScheduleProcessor::trim(street).empty();
 	bool houseOk = !ScheduleProcessor::trim(house).empty();
 	return cityOk && streetOk && houseOk;
+}
+
+std::string AddressProfile::getDisplayName() const
+{
+	std::string lbl = ScheduleProcessor::trim(label);
+	if (!lbl.empty())
+	{
+		return lbl;
+	}
+	std::string st = ScheduleProcessor::trim(street);
+	std::string hs = ScheduleProcessor::trim(house);
+	if (!st.empty() && !hs.empty())
+	{
+		return st + ", " + hs;
+	}
+	if (!st.empty())
+	{
+		return st;
+	}
+	return u8"Нова адреса";
+}
+
+std::string AddressProfile::getFullAddress() const
+{
+	RegionInfo reg = ScheduleProcessor::getRegionById(region);
+	std::string effCity = reg.hasCity ? ScheduleProcessor::trim(city) : reg.fixedCity;
+	std::string st = ScheduleProcessor::trim(street);
+	std::string hs = ScheduleProcessor::trim(house);
+	std::string out;
+	if (!effCity.empty()) out += effCity;
+	if (!st.empty()) out += (out.empty() ? "" : ", ") + st;
+	if (!hs.empty()) out += (out.empty() ? "" : ", ") + hs;
+	return out;
+}
+
+AppSettings::AppSettings()
+{
+	AddressProfile def;
+	def.id = "addr_1";
+	addresses.push_back(def);
+	activeAddressIndex = 0;
+
+	refreshMinutes = 10;
+	minimizeToTray = true;
+	autoStart = false;
+	language = "uk";
+	theme = "dark";
+	uiScalePercent = 0;
+}
+
+void AppSettings::ensureAtLeastOneAddress()
+{
+	if (addresses.empty())
+	{
+		AddressProfile def;
+		def.id = "addr_1";
+		addresses.push_back(def);
+	}
+	if (activeAddressIndex < 0 || activeAddressIndex >= (int)addresses.size())
+	{
+		activeAddressIndex = 0;
+	}
+}
+
+AddressProfile& AppSettings::activeAddress()
+{
+	ensureAtLeastOneAddress();
+	return addresses[(size_t)activeAddressIndex];
+}
+
+const AddressProfile& AppSettings::activeAddress() const
+{
+	static AddressProfile emptyFallback;
+	if (addresses.empty())
+	{
+		return emptyFallback;
+	}
+	int idx = activeAddressIndex;
+	if (idx < 0 || idx >= (int)addresses.size())
+	{
+		idx = 0;
+	}
+	return addresses[(size_t)idx];
+}
+
+int AppSettings::findAddressIndexById(const std::string& id) const
+{
+	for (size_t i = 0; i < addresses.size(); i++)
+	{
+		if (addresses[i].id == id)
+		{
+			return (int)i;
+		}
+	}
+	return -1;
+}
+
+std::string AppSettings::generateNextAddressId() const
+{
+	int maxNum = 0;
+	for (size_t i = 0; i < addresses.size(); i++)
+	{
+		const std::string& aid = addresses[i].id;
+		if (aid.rfind("addr_", 0) == 0)
+		{
+			try
+			{
+				int n = std::stoi(aid.substr(5));
+				if (n > maxNum) maxNum = n;
+			}
+			catch (...)
+			{
+			}
+		}
+	}
+	return "addr_" + std::to_string(maxNum + 1);
+}
+
+bool AppSettings::isComplete() const
+{
+	for (size_t i = 0; i < addresses.size(); i++)
+	{
+		if (addresses[i].isComplete())
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 DayStats::DayStats()
@@ -610,7 +734,7 @@ static std::string jsonStr(const Json& obj, const char* key)
 	return "";
 }
 
-ScheduleData ScheduleProcessor::normalizeRawJson(const std::string& rawJsonText, const AppSettings& config)
+ScheduleData ScheduleProcessor::normalizeRawJson(const std::string& rawJsonText, const AddressProfile& config)
 {
 	ScheduleData data;
 	RegionInfo region = getRegionById(config.region);
@@ -1182,21 +1306,29 @@ bool ScheduleProcessor::naturalCompareUk(const std::string& a, const std::string
 		bool db = (lb[ib] >= '0' && lb[ib] <= '9');
 		if (da && db)
 		{
-			long long na = 0;
-			while (ia < la.size() && la[ia] >= '0' && la[ia] <= '9')
+			size_t sa = ia;
+			while (ia < la.size() && la[ia] >= '0' && la[ia] <= '9') ia++;
+			size_t sb = ib;
+			while (ib < lb.size() && lb[ib] >= '0' && lb[ib] <= '9') ib++;
+
+			// Strip leading zeros for numeric value comparison (no integer overflow)
+			size_t za = sa;
+			while (za < ia && la[za] == '0') za++;
+			size_t zb = sb;
+			while (zb < ib && lb[zb] == '0') zb++;
+
+			size_t lenA = ia - za;
+			size_t lenB = ib - zb;
+			if (lenA != lenB)
 			{
-				na = na * 10 + (la[ia] - '0');
-				ia++;
+				return lenA < lenB;
 			}
-			long long nb = 0;
-			while (ib < lb.size() && lb[ib] >= '0' && lb[ib] <= '9')
+			for (size_t k = 0; k < lenA; k++)
 			{
-				nb = nb * 10 + (lb[ib] - '0');
-				ib++;
-			}
-			if (na != nb)
-			{
-				return na < nb;
+				if (la[za + k] != lb[zb + k])
+				{
+					return la[za + k] < lb[zb + k];
+				}
 			}
 		}
 		else

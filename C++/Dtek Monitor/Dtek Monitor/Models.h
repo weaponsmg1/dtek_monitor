@@ -25,9 +25,11 @@ public:
 	std::string groupLabel;
 };
 
-class AppSettings
+class AddressProfile
 {
 public:
+	std::string id;
+	std::string label;
 	std::string region;
 	std::string city;
 	std::string street;
@@ -35,12 +37,6 @@ public:
 	std::string fallbackGroup;
 	std::string displayGroupMode;
 	std::string notifyGroupMode;
-	int refreshMinutes;
-	bool minimizeToTray;
-	bool autoStart;
-	std::string language;
-	std::string theme;
-	int uiScalePercent; // 0 = auto (system DPI), or 75..200
 	bool notificationsEnabled;
 	int notifyMinutesBefore;
 	bool notifySoundEnabled;
@@ -54,8 +50,32 @@ public:
 	bool scheduleChangeSoundEnabled;
 	std::string scheduleChangeSoundFile;
 
+	AddressProfile();
+	bool isComplete() const;
+	std::string getDisplayName() const;
+	std::string getFullAddress() const;
+};
+
+class AppSettings
+{
+public:
+	std::vector<AddressProfile> addresses;
+	int activeAddressIndex;
+
+	int refreshMinutes;
+	bool minimizeToTray;
+	bool autoStart;
+	std::string language;
+	std::string theme;
+	int uiScalePercent; // 0 = auto (system DPI), or 75..200
+
 	AppSettings();
 	bool isComplete() const;
+	void ensureAtLeastOneAddress();
+	AddressProfile& activeAddress();
+	const AddressProfile& activeAddress() const;
+	int findAddressIndexById(const std::string& id) const;
+	std::string generateNextAddressId() const;
 };
 
 class HourSlot
@@ -235,7 +255,7 @@ public:
 	static std::vector<GroupInfo> normalizeGroupList(const std::vector<std::string>& rawGroups, const std::map<std::string, std::string>& schNames);
 	static std::string formatGroupLabelForLang(const std::string& groupKey, const std::string& groupLabel, const std::string& lang);
 
-	static ScheduleData normalizeRawJson(const std::string& rawJsonText, const AppSettings& config);
+	static ScheduleData normalizeRawJson(const std::string& rawJsonText, const AddressProfile& profile);
 	static TransitionInfo computeTransitionFromSegments(const std::vector<bool>& todayOff, const std::vector<bool>& tomorrowOff, const KyivDateTime& nowKyiv);
 	static std::vector<AlertEvent> findUpcomingOutageAlerts(const std::vector<DaySchedule>& days, int notifyMinutesBefore, const std::string& groupMode);
 	static std::vector<AlertEvent> findUpcomingRestoreAlerts(const std::vector<DaySchedule>& days, int notifyMinutesBefore, const std::string& groupMode);

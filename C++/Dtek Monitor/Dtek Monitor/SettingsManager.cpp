@@ -63,46 +63,107 @@ bool SettingsManager::writeFileUtf8(const std::wstring& path, const std::string&
 	return file.good();
 }
 
+static void parseAddressJson(const Json& j, AddressProfile& p)
+{
+	if (j.contains("id") && j["id"].is_string() && !j["id"].get<std::string>().empty()) p.id = j["id"].get<std::string>();
+	if (j.contains("label") && j["label"].is_string()) p.label = j["label"].get<std::string>();
+	if (j.contains("region") && j["region"].is_string()) p.region = j["region"].get<std::string>();
+	if (j.contains("city") && j["city"].is_string()) p.city = j["city"].get<std::string>();
+	if (j.contains("street") && j["street"].is_string()) p.street = j["street"].get<std::string>();
+	if (j.contains("house") && j["house"].is_string()) p.house = j["house"].get<std::string>();
+	if (j.contains("fallbackGroup") && j["fallbackGroup"].is_string()) p.fallbackGroup = j["fallbackGroup"].get<std::string>();
+	if (j.contains("displayGroupMode") && j["displayGroupMode"].is_string()) p.displayGroupMode = j["displayGroupMode"].get<std::string>();
+	if (j.contains("notifyGroupMode") && j["notifyGroupMode"].is_string()) p.notifyGroupMode = j["notifyGroupMode"].get<std::string>();
+	if (j.contains("notificationsEnabled") && j["notificationsEnabled"].is_boolean()) p.notificationsEnabled = j["notificationsEnabled"].get<bool>();
+	if (j.contains("notifyMinutesBefore") && j["notifyMinutesBefore"].is_number_integer()) p.notifyMinutesBefore = j["notifyMinutesBefore"].get<int>();
+	if (j.contains("notifySoundEnabled") && j["notifySoundEnabled"].is_boolean()) p.notifySoundEnabled = j["notifySoundEnabled"].get<bool>();
+	if (j.contains("notifySoundFile") && j["notifySoundFile"].is_string()) p.notifySoundFile = j["notifySoundFile"].get<std::string>();
+	if (j.contains("restoreNotificationsEnabled") && j["restoreNotificationsEnabled"].is_boolean()) p.restoreNotificationsEnabled = j["restoreNotificationsEnabled"].get<bool>();
+	if (j.contains("restoreNotifyMinutesBefore") && j["restoreNotifyMinutesBefore"].is_number_integer()) p.restoreNotifyMinutesBefore = j["restoreNotifyMinutesBefore"].get<int>();
+	if (j.contains("restoreNotifySoundEnabled") && j["restoreNotifySoundEnabled"].is_boolean()) p.restoreNotifySoundEnabled = j["restoreNotifySoundEnabled"].get<bool>();
+	if (j.contains("restoreNotifySoundFile") && j["restoreNotifySoundFile"].is_string()) p.restoreNotifySoundFile = j["restoreNotifySoundFile"].get<std::string>();
+	if (j.contains("restoreNotifyGroupMode") && j["restoreNotifyGroupMode"].is_string()) p.restoreNotifyGroupMode = j["restoreNotifyGroupMode"].get<std::string>();
+	if (j.contains("scheduleChangeNotifyEnabled") && j["scheduleChangeNotifyEnabled"].is_boolean()) p.scheduleChangeNotifyEnabled = j["scheduleChangeNotifyEnabled"].get<bool>();
+	if (j.contains("scheduleChangeSoundEnabled") && j["scheduleChangeSoundEnabled"].is_boolean()) p.scheduleChangeSoundEnabled = j["scheduleChangeSoundEnabled"].get<bool>();
+	if (j.contains("scheduleChangeSoundFile") && j["scheduleChangeSoundFile"].is_string()) p.scheduleChangeSoundFile = j["scheduleChangeSoundFile"].get<std::string>();
+
+	if (p.notifyMinutesBefore < 1) p.notifyMinutesBefore = 1;
+	if (p.notifyMinutesBefore > 180) p.notifyMinutesBefore = 180;
+	if (p.restoreNotifyMinutesBefore < 0) p.restoreNotifyMinutesBefore = 0;
+	if (p.restoreNotifyMinutesBefore > 180) p.restoreNotifyMinutesBefore = 180;
+	if (p.displayGroupMode.empty()) p.displayGroupMode = "all";
+	if (p.notifyGroupMode.empty()) p.notifyGroupMode = "all";
+	if (p.restoreNotifyGroupMode.empty()) p.restoreNotifyGroupMode = "all";
+}
+
+static Json serializeAddressJson(const AddressProfile& p)
+{
+	Json a;
+	a["id"] = p.id;
+	a["label"] = p.label;
+	a["region"] = p.region;
+	a["city"] = p.city;
+	a["street"] = p.street;
+	a["house"] = p.house;
+	a["fallbackGroup"] = p.fallbackGroup;
+	a["displayGroupMode"] = p.displayGroupMode;
+	a["notifyGroupMode"] = p.notifyGroupMode;
+	a["notificationsEnabled"] = p.notificationsEnabled;
+	a["notifyMinutesBefore"] = p.notifyMinutesBefore;
+	a["notifySoundEnabled"] = p.notifySoundEnabled;
+	a["notifySoundFile"] = p.notifySoundFile;
+	a["restoreNotificationsEnabled"] = p.restoreNotificationsEnabled;
+	a["restoreNotifyMinutesBefore"] = p.restoreNotifyMinutesBefore;
+	a["restoreNotifySoundEnabled"] = p.restoreNotifySoundEnabled;
+	a["restoreNotifySoundFile"] = p.restoreNotifySoundFile;
+	a["restoreNotifyGroupMode"] = p.restoreNotifyGroupMode;
+	a["scheduleChangeNotifyEnabled"] = p.scheduleChangeNotifyEnabled;
+	a["scheduleChangeSoundEnabled"] = p.scheduleChangeSoundEnabled;
+	a["scheduleChangeSoundFile"] = p.scheduleChangeSoundFile;
+	return a;
+}
+
 static void parseSettingsJson(const Json& j, AppSettings& s)
 {
-	if (j.contains("region") && j["region"].is_string()) s.region = j["region"].get<std::string>();
-	if (j.contains("city") && j["city"].is_string()) s.city = j["city"].get<std::string>();
-	if (j.contains("street") && j["street"].is_string()) s.street = j["street"].get<std::string>();
-	if (j.contains("house") && j["house"].is_string()) s.house = j["house"].get<std::string>();
-	if (j.contains("fallbackGroup") && j["fallbackGroup"].is_string()) s.fallbackGroup = j["fallbackGroup"].get<std::string>();
-	if (j.contains("displayGroupMode") && j["displayGroupMode"].is_string()) s.displayGroupMode = j["displayGroupMode"].get<std::string>();
-	if (j.contains("notifyGroupMode") && j["notifyGroupMode"].is_string()) s.notifyGroupMode = j["notifyGroupMode"].get<std::string>();
 	if (j.contains("refreshMinutes") && j["refreshMinutes"].is_number_integer()) s.refreshMinutes = j["refreshMinutes"].get<int>();
 	if (j.contains("minimizeToTray") && j["minimizeToTray"].is_boolean()) s.minimizeToTray = j["minimizeToTray"].get<bool>();
 	if (j.contains("autoStart") && j["autoStart"].is_boolean()) s.autoStart = j["autoStart"].get<bool>();
 	if (j.contains("language") && j["language"].is_string()) s.language = j["language"].get<std::string>();
 	if (j.contains("theme") && j["theme"].is_string()) s.theme = j["theme"].get<std::string>();
 	if (j.contains("uiScalePercent") && j["uiScalePercent"].is_number_integer()) s.uiScalePercent = j["uiScalePercent"].get<int>();
-	if (j.contains("notificationsEnabled") && j["notificationsEnabled"].is_boolean()) s.notificationsEnabled = j["notificationsEnabled"].get<bool>();
-	if (j.contains("notifyMinutesBefore") && j["notifyMinutesBefore"].is_number_integer()) s.notifyMinutesBefore = j["notifyMinutesBefore"].get<int>();
-	if (j.contains("notifySoundEnabled") && j["notifySoundEnabled"].is_boolean()) s.notifySoundEnabled = j["notifySoundEnabled"].get<bool>();
-	if (j.contains("notifySoundFile") && j["notifySoundFile"].is_string()) s.notifySoundFile = j["notifySoundFile"].get<std::string>();
-	if (j.contains("restoreNotificationsEnabled") && j["restoreNotificationsEnabled"].is_boolean()) s.restoreNotificationsEnabled = j["restoreNotificationsEnabled"].get<bool>();
-	if (j.contains("restoreNotifyMinutesBefore") && j["restoreNotifyMinutesBefore"].is_number_integer()) s.restoreNotifyMinutesBefore = j["restoreNotifyMinutesBefore"].get<int>();
-	if (j.contains("restoreNotifySoundEnabled") && j["restoreNotifySoundEnabled"].is_boolean()) s.restoreNotifySoundEnabled = j["restoreNotifySoundEnabled"].get<bool>();
-	if (j.contains("restoreNotifySoundFile") && j["restoreNotifySoundFile"].is_string()) s.restoreNotifySoundFile = j["restoreNotifySoundFile"].get<std::string>();
-	if (j.contains("restoreNotifyGroupMode") && j["restoreNotifyGroupMode"].is_string()) s.restoreNotifyGroupMode = j["restoreNotifyGroupMode"].get<std::string>();
-	if (j.contains("scheduleChangeNotifyEnabled") && j["scheduleChangeNotifyEnabled"].is_boolean()) s.scheduleChangeNotifyEnabled = j["scheduleChangeNotifyEnabled"].get<bool>();
-	if (j.contains("scheduleChangeSoundEnabled") && j["scheduleChangeSoundEnabled"].is_boolean()) s.scheduleChangeSoundEnabled = j["scheduleChangeSoundEnabled"].get<bool>();
-	if (j.contains("scheduleChangeSoundFile") && j["scheduleChangeSoundFile"].is_string()) s.scheduleChangeSoundFile = j["scheduleChangeSoundFile"].get<std::string>();
+	if (j.contains("activeAddressIndex") && j["activeAddressIndex"].is_number_integer()) s.activeAddressIndex = j["activeAddressIndex"].get<int>();
+
+	s.addresses.clear();
+	if (j.contains("addresses") && j["addresses"].is_array() && !j["addresses"].empty())
+	{
+		for (size_t i = 0; i < j["addresses"].size(); i++)
+		{
+			if (j["addresses"][i].is_object())
+			{
+				AddressProfile p;
+				p.id = "addr_" + std::to_string(i + 1);
+				parseAddressJson(j["addresses"][i], p);
+				s.addresses.push_back(p);
+			}
+		}
+	}
+	else
+	{
+		// Legacy v1.2.x flat settings migration
+		AddressProfile legacy;
+		legacy.id = "addr_1";
+		parseAddressJson(j, legacy);
+		s.addresses.push_back(legacy);
+		s.activeAddressIndex = 0;
+	}
+
+	s.ensureAtLeastOneAddress();
 
 	if (s.refreshMinutes < 2) s.refreshMinutes = 2;
 	if (s.refreshMinutes > 120) s.refreshMinutes = 120;
-	if (s.notifyMinutesBefore < 1) s.notifyMinutesBefore = 1;
-	if (s.notifyMinutesBefore > 180) s.notifyMinutesBefore = 180;
-	if (s.restoreNotifyMinutesBefore < 0) s.restoreNotifyMinutesBefore = 0;
-	if (s.restoreNotifyMinutesBefore > 180) s.restoreNotifyMinutesBefore = 180;
 	if (s.language != "en") s.language = "uk";
 	if (s.theme != "light") s.theme = "dark";
 	if (s.uiScalePercent != 0 && (s.uiScalePercent < 75 || s.uiScalePercent > 200)) s.uiScalePercent = 0;
-	if (s.displayGroupMode.empty()) s.displayGroupMode = "all";
-	if (s.notifyGroupMode.empty()) s.notifyGroupMode = "all";
-	if (s.restoreNotifyGroupMode.empty()) s.restoreNotifyGroupMode = "all";
 }
 
 bool SettingsManager::loadSettings(AppSettings& outSettings)
@@ -147,31 +208,20 @@ bool SettingsManager::loadSettings(AppSettings& outSettings)
 bool SettingsManager::saveSettings(const AppSettings& settings)
 {
 	Json j;
-	j["region"] = settings.region;
-	j["city"] = settings.city;
-	j["street"] = settings.street;
-	j["house"] = settings.house;
-	j["fallbackGroup"] = settings.fallbackGroup;
-	j["displayGroupMode"] = settings.displayGroupMode;
-	j["notifyGroupMode"] = settings.notifyGroupMode;
 	j["refreshMinutes"] = settings.refreshMinutes;
 	j["minimizeToTray"] = settings.minimizeToTray;
 	j["autoStart"] = settings.autoStart;
 	j["language"] = settings.language;
 	j["theme"] = settings.theme;
 	j["uiScalePercent"] = settings.uiScalePercent;
-	j["notificationsEnabled"] = settings.notificationsEnabled;
-	j["notifyMinutesBefore"] = settings.notifyMinutesBefore;
-	j["notifySoundEnabled"] = settings.notifySoundEnabled;
-	j["notifySoundFile"] = settings.notifySoundFile;
-	j["restoreNotificationsEnabled"] = settings.restoreNotificationsEnabled;
-	j["restoreNotifyMinutesBefore"] = settings.restoreNotifyMinutesBefore;
-	j["restoreNotifySoundEnabled"] = settings.restoreNotifySoundEnabled;
-	j["restoreNotifySoundFile"] = settings.restoreNotifySoundFile;
-	j["restoreNotifyGroupMode"] = settings.restoreNotifyGroupMode;
-	j["scheduleChangeNotifyEnabled"] = settings.scheduleChangeNotifyEnabled;
-	j["scheduleChangeSoundEnabled"] = settings.scheduleChangeSoundEnabled;
-	j["scheduleChangeSoundFile"] = settings.scheduleChangeSoundFile;
+	j["activeAddressIndex"] = settings.activeAddressIndex;
+
+	Json addrArr = Json::array();
+	for (size_t i = 0; i < settings.addresses.size(); i++)
+	{
+		addrArr.push_back(serializeAddressJson(settings.addresses[i]));
+	}
+	j["addresses"] = addrArr;
 
 	setWindowsAutoStart(settings.autoStart);
 
@@ -281,21 +331,41 @@ void SettingsManager::saveDirectoryCache(const AddressDirectory& dir) const
 	writeFileUtf8(path, j.dump());
 }
 
-bool SettingsManager::loadScheduleCache(const AppSettings& settings, std::string& outRawJson) const
+static std::wstring sanitizeCacheId(const std::string& id)
 {
-	std::wstring path = appDataDir + L"\\last-raw-schedule.json";
+	std::string safe;
+	for (size_t i = 0; i < id.size(); i++)
+	{
+		char c = id[i];
+		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-')
+		{
+			safe.push_back(c);
+		}
+	}
+	if (safe.empty()) safe = "addr_1";
+	return ScheduleProcessor::utf8ToWide(safe);
+}
+
+bool SettingsManager::loadScheduleCache(const AddressProfile& profile, std::string& outRawJson) const
+{
+	std::wstring path = appDataDir + L"\\schedule-cache-" + sanitizeCacheId(profile.id) + L".json";
 	std::string text;
 	if (!readFileUtf8(path, text))
 	{
-		return false;
+		// Fallback to legacy single-address cache
+		std::wstring legacyPath = appDataDir + L"\\last-raw-schedule.json";
+		if (!readFileUtf8(legacyPath, text))
+		{
+			return false;
+		}
 	}
 	try
 	{
 		Json j = Json::parse(text);
-		if (j.value("region", "") == settings.region &&
-			j.value("city", "") == settings.city &&
-			j.value("street", "") == settings.street &&
-			j.value("house", "") == settings.house &&
+		if (j.value("region", "") == profile.region &&
+			j.value("city", "") == profile.city &&
+			j.value("street", "") == profile.street &&
+			j.value("house", "") == profile.house &&
 			j.contains("raw"))
 		{
 			outRawJson = j["raw"].dump();
@@ -308,17 +378,17 @@ bool SettingsManager::loadScheduleCache(const AppSettings& settings, std::string
 	return false;
 }
 
-void SettingsManager::saveScheduleCache(const AppSettings& settings, const std::string& rawJson) const
+void SettingsManager::saveScheduleCache(const AddressProfile& profile, const std::string& rawJson) const
 {
 	try
 	{
 		Json wrap;
-		wrap["region"] = settings.region;
-		wrap["city"] = settings.city;
-		wrap["street"] = settings.street;
-		wrap["house"] = settings.house;
+		wrap["region"] = profile.region;
+		wrap["city"] = profile.city;
+		wrap["street"] = profile.street;
+		wrap["house"] = profile.house;
 		wrap["raw"] = Json::parse(rawJson);
-		std::wstring path = appDataDir + L"\\last-raw-schedule.json";
+		std::wstring path = appDataDir + L"\\schedule-cache-" + sanitizeCacheId(profile.id) + L".json";
 		writeFileUtf8(path, wrap.dump());
 	}
 	catch (...)

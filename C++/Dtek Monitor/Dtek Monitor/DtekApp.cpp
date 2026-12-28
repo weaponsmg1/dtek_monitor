@@ -31,7 +31,7 @@ DtekApp::DtekApp()
 	resumeRetryCount = 0;
 	taskbarCreatedMsg = 0;
 	pendingRebuildScale = 0.0f;
-	hasScheduleBaseline = false;
+	lastBalloonShownTick = 0;
 }
 
 DtekApp::~DtekApp()
@@ -177,6 +177,118 @@ void DtekApp::applyPendingScaleRebuild()
 	ui.reapplyCurrentTheme();
 }
 
+const ScheduleData& DtekApp::getActiveSchedule() const
+{
+	static ScheduleData emptyData;
+	const AddressProfile& active = settings.activeAddress();
+	auto it = schedulesById.find(active.id);
+	if (it != schedulesById.end())
+	{
+		return it->second;
+	}
+	return emptyData;
+}
+
+void DtekApp::enqueueAllAddressesRefresh(bool forceReload)
+{
+	fetchQueue.clear();
+	if (settings.addresses.empty())
+	{
+		return;
+	}
+	int activeIdx = settings.activeAddressIndex;
+	if (activeIdx < 0 || activeIdx >= (int)settings.addresses.size())
+	{
+		activeIdx = 0;
+	}
+
+	// Active address goes first so UI updates immediately
+	if (settings.addresses[(size_t)activeIdx].isComplete())
+	{
+		fetchQueue.push_back(std::make_pair(settings.addresses[(size_t)activeIdx].id, forceReload));
+	}
+	for (size_t i = 0; i < settings.addresses.size(); i++)
+	{
+		if ((int)i == activeIdx) continue;
+		if (settings.addresses[i].isComplete())
+		{
+			// For same region, subsequent streets don't need forceReload if first already reloaded
+			bool subForce = forceReload && (settings.addresses[i].region != settings.addresses[(size_t)activeIdx].region);
+			fetchQueue.push_back(std::make_pair(settings.addresses[i].id, subForce));
+		}
+	}
+	pumpFetchQueue();
+}
+
+void DtekApp::enqueueSingleAddressRefresh(const std::string& addrId, bool forceReload)
+{
+	for (size_t i = 0; i < fetchQueue.size(); i++)
+	{
+		if (fetchQueue[i].first == addrId)
+		{
+			if (forceReload) fetchQueue[i].second = true;
+			pumpFetchQueue();
+			return;
+		}
+	}
+	fetchQueue.push_front(std::make_pair(addrId, forceReload));
+	pumpFetchQueue();
+}
+
+void DtekApp::pumpFetchQueue()
+{
+	if (fetcher.isBusy() || ui.isModalOpen() || fetchQueue.empty())
+	{
+		return;
+	}
+	while (!fetchQueue.empty())
+	{
+		std::pair<std::string, bool> item = fetchQueue.front();
+		fetchQueue.pop_front();
+		int idx = settings.findAddressIndexById(item.first);
+		if (idx >= 0 && settings.addresses[(size_t)idx].isComplete())
+		{
+			activeFetchAddrId = item.first;
+			fetcher.requestSchedule(settings.addresses[(size_t)idx], item.second);
+			return;
+		}
+	}
+}
+
+void DtekApp::queueBalloon(const std::string& title, const std::string& body, bool playSound, int alertKind, const std::string& soundFile)
+{
+	PendingBalloon b;
+	b.title = title;
+	b.body = body;
+	b.playSound = playSound;
+	b.alertKind = alertKind;
+	b.soundFile = soundFile;
+	balloonQueue.push_back(b);
+	pumpBalloonQueue();
+}
+
+void DtekApp::pumpBalloonQueue()
+{
+	if (balloonQueue.empty())
+	{
+		return;
+	}
+	ULONGLONG now = GetTickCount64();
+	if (lastBalloonShownTick > 0 && (now - lastBalloonShownTick) < 3500ULL)
+	{
+		return;
+	}
+	PendingBalloon b = balloonQueue.front();
+	balloonQueue.pop_front();
+	lastBalloonShownTick = now;
+
+	if (b.playSound)
+	{
+		soundPlayer.playAlertKind(b.alertKind, b.soundFile);
+	}
+	trayMgr.showBalloon(b.title, b.body);
+}
+
 std::string DtekApp::buildDaySignature(const DaySchedule& day) const
 {
 	std::string sig;
@@ -223,38 +335,40 @@ std::string DtekApp::buildDayIntervalsSummary(const DaySchedule& day) const
 	return out.empty() ? std::string(translator.get("notifChangeNoOutages")) : out;
 }
 
-void DtekApp::recordScheduleBaseline(const ScheduleData& data)
+void DtekApp::recordScheduleBaseline(const std::string& addrId, const ScheduleData& data)
 {
-	baselineTodayDate.clear();
-	baselineTodaySig.clear();
-	baselineTomorrowDate.clear();
-	baselineTomorrowSig.clear();
+	ScheduleBaseline& bl = baselinesById[addrId];
+	bl.todayDate.clear();
+	bl.todaySig.clear();
+	bl.tomorrowDate.clear();
+	bl.tomorrowSig.clear();
 
 	for (size_t i = 0; i < data.days.size(); i++)
 	{
 		if (data.days[i].isToday)
 		{
-			baselineTodayDate = data.days[i].isoDate;
-			baselineTodaySig = buildDaySignature(data.days[i]);
+			bl.todayDate = data.days[i].isoDate;
+			bl.todaySig = buildDaySignature(data.days[i]);
 		}
 		else if (data.days[i].isTomorrow)
 		{
-			baselineTomorrowDate = data.days[i].isoDate;
-			baselineTomorrowSig = buildDaySignature(data.days[i]);
+			bl.tomorrowDate = data.days[i].isoDate;
+			bl.tomorrowSig = buildDaySignature(data.days[i]);
 		}
 	}
-	hasScheduleBaseline = !baselineTodayDate.empty();
+	bl.hasBaseline = !bl.todayDate.empty();
 }
 
-void DtekApp::checkScheduleChanges(const ScheduleData& newData)
+void DtekApp::checkScheduleChanges(const AddressProfile& profile, const ScheduleData& newData)
 {
 	if (!newData.ok || newData.days.empty())
 	{
 		return;
 	}
-	if (!hasScheduleBaseline)
+	ScheduleBaseline& bl = baselinesById[profile.id];
+	if (!bl.hasBaseline)
 	{
-		recordScheduleBaseline(newData);
+		recordScheduleBaseline(profile.id, newData);
 		return;
 	}
 
@@ -273,17 +387,16 @@ void DtekApp::checkScheduleChanges(const ScheduleData& newData)
 	if (curToday)
 	{
 		std::string newTodaySig = buildDaySignature(*curToday);
-		if (curToday->isoDate == baselineTodayDate)
+		if (curToday->isoDate == bl.todayDate)
 		{
-			if (newTodaySig != baselineTodaySig)
+			if (newTodaySig != bl.todaySig)
 			{
 				todayChanged = true;
 			}
 		}
-		else if (curToday->isoDate == baselineTomorrowDate && !baselineTomorrowSig.empty())
+		else if (curToday->isoDate == bl.tomorrowDate && !bl.tomorrowSig.empty())
 		{
-			// Midnight rolled over: compare new today against yesterday's known tomorrow
-			if (newTodaySig != baselineTomorrowSig)
+			if (newTodaySig != bl.tomorrowSig)
 			{
 				todayChanged = true;
 			}
@@ -293,9 +406,9 @@ void DtekApp::checkScheduleChanges(const ScheduleData& newData)
 	if (curTomorrow)
 	{
 		std::string newTomSig = buildDaySignature(*curTomorrow);
-		if (curTomorrow->isoDate == baselineTomorrowDate)
+		if (curTomorrow->isoDate == bl.tomorrowDate)
 		{
-			if (!baselineTomorrowSig.empty() && newTomSig != baselineTomorrowSig)
+			if (!bl.tomorrowSig.empty() && newTomSig != bl.tomorrowSig)
 			{
 				tomorrowChanged = true;
 			}
@@ -306,17 +419,18 @@ void DtekApp::checkScheduleChanges(const ScheduleData& newData)
 		}
 	}
 
-	recordScheduleBaseline(newData);
+	recordScheduleBaseline(profile.id, newData);
 
-	if (!settings.scheduleChangeNotifyEnabled)
+	if (!profile.scheduleChangeNotifyEnabled)
 	{
 		return;
 	}
 
-	std::string addr;
-	if (!settings.city.empty()) addr += settings.city;
-	if (!settings.street.empty()) addr += (addr.empty() ? "" : ", ") + settings.street;
-	if (!settings.house.empty()) addr += (addr.empty() ? "" : ", ") + settings.house;
+	std::string addr = profile.getFullAddress();
+	if (!ScheduleProcessor::trim(profile.label).empty())
+	{
+		addr = "[" + ScheduleProcessor::trim(profile.label) + "] " + addr;
+	}
 	if (addr.empty()) addr = translator.get("notifYourAddress");
 
 	if (todayChanged && curToday)
@@ -324,23 +438,27 @@ void DtekApp::checkScheduleChanges(const ScheduleData& newData)
 		std::map<std::string, std::string> vars;
 		vars["addr"] = addr;
 		vars["intervals"] = buildDayIntervalsSummary(*curToday);
-		if (settings.scheduleChangeSoundEnabled)
-		{
-			soundPlayer.playAlertKind(SoundPlayer::ALERT_SCHEDULE_CHANGE, settings.scheduleChangeSoundFile);
-		}
-		trayMgr.showBalloon(translator.get("notifChangeTodayTitle"), translator.format("notifChangeTodayBody", vars));
+		queueBalloon(
+			translator.get("notifChangeTodayTitle"),
+			translator.format("notifChangeTodayBody", vars),
+			profile.scheduleChangeSoundEnabled,
+			SoundPlayer::ALERT_SCHEDULE_CHANGE,
+			profile.scheduleChangeSoundFile
+		);
 	}
-	else if ((tomorrowNew || tomorrowChanged) && curTomorrow)
+	if ((tomorrowNew || tomorrowChanged) && curTomorrow)
 	{
 		std::map<std::string, std::string> vars;
 		vars["addr"] = addr;
 		vars["intervals"] = buildDayIntervalsSummary(*curTomorrow);
-		if (settings.scheduleChangeSoundEnabled)
-		{
-			soundPlayer.playAlertKind(SoundPlayer::ALERT_SCHEDULE_CHANGE, settings.scheduleChangeSoundFile);
-		}
 		const char* bodyKey = tomorrowNew ? "notifChangeTomorrowNewBody" : "notifChangeTomorrowUpdatedBody";
-		trayMgr.showBalloon(translator.get("notifChangeTomorrowTitle"), translator.format(bodyKey, vars));
+		queueBalloon(
+			translator.get("notifChangeTomorrowTitle"),
+			translator.format(bodyKey, vars),
+			profile.scheduleChangeSoundEnabled,
+			SoundPlayer::ALERT_SCHEDULE_CHANGE,
+			profile.scheduleChangeSoundFile
+		);
 	}
 }
 
@@ -399,13 +517,21 @@ void DtekApp::handleSystemResume()
 		notifiedEventKeys.clear();
 	}
 
-	// Recompute live schedule transitions immediately for current wall-clock time
-	if (!lastRawJson.empty() && hasConfig)
+	// Recompute live schedule transitions immediately for all addresses for current wall-clock time
+	if (hasConfig)
 	{
-		std::string prevDisp = scheduleData.fetchedAtDisplay;
-		scheduleData = ScheduleProcessor::normalizeRawJson(lastRawJson, settings);
-		scheduleData.fetchedAtDisplay = prevDisp;
-		ui.onScheduleRefreshed(scheduleData);
+		for (size_t i = 0; i < settings.addresses.size(); i++)
+		{
+			const AddressProfile& p = settings.addresses[i];
+			auto rawIt = rawJsonById.find(p.id);
+			if (rawIt != rawJsonById.end() && !rawIt->second.empty())
+			{
+				std::string prevDisp = schedulesById[p.id].fetchedAtDisplay;
+				schedulesById[p.id] = ScheduleProcessor::normalizeRawJson(rawIt->second, p);
+				schedulesById[p.id].fetchedAtDisplay = prevDisp;
+			}
+		}
+		ui.onScheduleRefreshed(getActiveSchedule());
 		updateTrayTooltip();
 	}
 
@@ -434,27 +560,31 @@ void DtekApp::hideToTray()
 
 void DtekApp::updateTrayTooltip()
 {
-	if (!scheduleData.ok)
+	const ScheduleData& activeData = getActiveSchedule();
+	if (!activeData.ok)
 	{
 		trayMgr.setTooltip("DTEK Monitor");
 		return;
 	}
-	std::string statusStr = scheduleData.currentOutage.isOutage
+	const AddressProfile& active = settings.activeAddress();
+	std::string statusStr = activeData.currentOutage.isOutage
 		? translator.get("trayPowerOff")
 		: translator.get("trayPowerOn");
-	std::string gText = ScheduleProcessor::formatGroupLabelForLang(scheduleData.groupKey, scheduleData.groupLabel, settings.language);
-	trayMgr.setTooltip("DTEK Monitor - " + statusStr + " | " + gText);
+	std::string gText = ScheduleProcessor::formatGroupLabelForLang(activeData.groupKey, activeData.groupLabel, settings.language);
+	std::string prefix = (settings.addresses.size() > 1) ? (active.getDisplayName() + ": ") : "";
+	trayMgr.setTooltip("DTEK Monitor - " + prefix + statusStr + " | " + gText);
 }
 
-void DtekApp::sendTestNotification(int alertKind, const AppSettings& previewCfg)
+void DtekApp::sendTestNotification(int alertKind, const AddressProfile& previewAddr, const std::string& lang)
 {
 	Translator tempTr;
-	tempTr.setLanguage(previewCfg.language);
+	tempTr.setLanguage(lang);
 
-	std::string addr;
-	if (!previewCfg.city.empty()) addr += previewCfg.city;
-	if (!previewCfg.street.empty()) addr += (addr.empty() ? "" : ", ") + previewCfg.street;
-	if (!previewCfg.house.empty()) addr += (addr.empty() ? "" : ", ") + previewCfg.house;
+	std::string addr = previewAddr.getFullAddress();
+	if (!ScheduleProcessor::trim(previewAddr.label).empty())
+	{
+		addr = "[" + ScheduleProcessor::trim(previewAddr.label) + "] " + addr;
+	}
 	if (addr.empty()) addr = tempTr.get("notifYourAddress");
 
 	std::map<std::string, std::string> vars;
@@ -462,33 +592,33 @@ void DtekApp::sendTestNotification(int alertKind, const AppSettings& previewCfg)
 
 	if (alertKind == SoundPlayer::ALERT_RESTORE)
 	{
-		int mins = previewCfg.restoreNotifyMinutesBefore;
+		int mins = previewAddr.restoreNotifyMinutesBefore;
 		vars["mins"] = std::to_string(mins);
 		std::string body = (mins == 0)
 			? tempTr.format("notifRestoreTestNowBody", vars)
 			: tempTr.format("notifRestoreTestBody", vars);
-		if (previewCfg.restoreNotifySoundEnabled)
+		if (previewAddr.restoreNotifySoundEnabled)
 		{
-			soundPlayer.playAlertKind(SoundPlayer::ALERT_RESTORE, previewCfg.restoreNotifySoundFile);
+			soundPlayer.playAlertKind(SoundPlayer::ALERT_RESTORE, previewAddr.restoreNotifySoundFile);
 		}
 		trayMgr.showBalloon(tempTr.get("notifRestoreTestTitle"), body);
 	}
 	else if (alertKind == SoundPlayer::ALERT_SCHEDULE_CHANGE)
 	{
 		std::string body = tempTr.format("notifChangeTestBody", vars);
-		if (previewCfg.scheduleChangeSoundEnabled)
+		if (previewAddr.scheduleChangeSoundEnabled)
 		{
-			soundPlayer.playAlertKind(SoundPlayer::ALERT_SCHEDULE_CHANGE, previewCfg.scheduleChangeSoundFile);
+			soundPlayer.playAlertKind(SoundPlayer::ALERT_SCHEDULE_CHANGE, previewAddr.scheduleChangeSoundFile);
 		}
 		trayMgr.showBalloon(tempTr.get("notifChangeTodayTitle"), body);
 	}
 	else
 	{
-		vars["mins"] = std::to_string(previewCfg.notifyMinutesBefore);
+		vars["mins"] = std::to_string(previewAddr.notifyMinutesBefore);
 		std::string body = tempTr.format("notifTestBody", vars);
-		if (previewCfg.notifySoundEnabled)
+		if (previewAddr.notifySoundEnabled)
 		{
-			soundPlayer.playAlertKind(SoundPlayer::ALERT_OUTAGE, previewCfg.notifySoundFile);
+			soundPlayer.playAlertKind(SoundPlayer::ALERT_OUTAGE, previewAddr.notifySoundFile);
 		}
 		trayMgr.showBalloon(tempTr.get("notifTestTitle"), body);
 	}
@@ -496,94 +626,127 @@ void DtekApp::sendTestNotification(int alertKind, const AppSettings& previewCfg)
 
 void DtekApp::checkNotifications()
 {
-	if (!hasConfig || !scheduleData.ok || scheduleData.days.empty())
+	if (!hasConfig)
 	{
 		return;
 	}
 
-	std::string addr;
-	if (!settings.city.empty()) addr += settings.city;
-	if (!settings.street.empty()) addr += (addr.empty() ? "" : ", ") + settings.street;
-	if (!settings.house.empty()) addr += (addr.empty() ? "" : ", ") + settings.house;
+	std::string curIsoDate = ScheduleProcessor::getCurrentKyivDateTime().isoDate;
 
-	// 1. Pre-outage alerts
-	if (settings.notificationsEnabled)
+	for (size_t aIdx = 0; aIdx < settings.addresses.size(); aIdx++)
 	{
-		std::string mode = scheduleData.hasMultipleGroups ? settings.notifyGroupMode : "all";
-		std::vector<AlertEvent> alerts = ScheduleProcessor::findUpcomingOutageAlerts(scheduleData.days, settings.notifyMinutesBefore, mode);
-		for (size_t i = 0; i < alerts.size(); i++)
+		const AddressProfile& profile = settings.addresses[aIdx];
+		if (!profile.isComplete()) continue;
+
+		auto sIt = schedulesById.find(profile.id);
+		if (sIt == schedulesById.end() || !sIt->second.ok || sIt->second.days.empty())
 		{
-			std::string key = settings.region + "|" + addr + "|" + alerts[i].eventKey + "|" + std::to_string(settings.notifyMinutesBefore);
-			if (notifiedEventKeys.find(key) != notifiedEventKeys.end())
+			continue;
+		}
+		const ScheduleData& data = sIt->second;
+
+		std::string addr = profile.getFullAddress();
+		if (!ScheduleProcessor::trim(profile.label).empty())
+		{
+			addr = "[" + ScheduleProcessor::trim(profile.label) + "] " + addr;
+		}
+
+		// 1. Pre-outage alerts
+		if (profile.notificationsEnabled)
+		{
+			std::string mode = data.hasMultipleGroups ? profile.notifyGroupMode : "all";
+			std::vector<AlertEvent> alerts = ScheduleProcessor::findUpcomingOutageAlerts(data.days, profile.notifyMinutesBefore, mode);
+			for (size_t i = 0; i < alerts.size(); i++)
 			{
-				continue;
+				std::string key = curIsoDate + "|" + profile.id + "|" + alerts[i].eventKey + "|" + std::to_string(profile.notifyMinutesBefore);
+				if (notifiedEventKeys.find(key) != notifiedEventKeys.end())
+				{
+					continue;
+				}
+				notifiedEventKeys.insert(key);
+
+				std::string gKey = !alerts[i].groupKey.empty() ? alerts[i].groupKey : data.groupKey;
+				std::string gLbl = !alerts[i].groupLabel.empty() ? alerts[i].groupLabel : data.groupLabel;
+				std::string gTxt = ScheduleProcessor::formatGroupLabelForLang(gKey, gLbl, settings.language);
+
+				std::map<std::string, std::string> vars;
+				vars["mins"] = std::to_string(alerts[i].minutesUntil);
+				vars["start"] = alerts[i].timeStr;
+				vars["end"] = alerts[i].endTimeStr;
+				vars["addr"] = addr;
+				vars["group"] = gTxt.empty() ? "" : (" (" + gTxt + ")");
+
+				queueBalloon(
+					translator.get("notifOutageTitle"),
+					translator.format("notifOutageBody", vars),
+					profile.notifySoundEnabled,
+					SoundPlayer::ALERT_OUTAGE,
+					profile.notifySoundFile
+				);
 			}
-			notifiedEventKeys.insert(key);
+		}
 
-			std::string gKey = !alerts[i].groupKey.empty() ? alerts[i].groupKey : scheduleData.groupKey;
-			std::string gLbl = !alerts[i].groupLabel.empty() ? alerts[i].groupLabel : scheduleData.groupLabel;
-			std::string gTxt = ScheduleProcessor::formatGroupLabelForLang(gKey, gLbl, settings.language);
-
-			std::map<std::string, std::string> vars;
-			vars["mins"] = std::to_string(alerts[i].minutesUntil);
-			vars["start"] = alerts[i].timeStr;
-			vars["end"] = alerts[i].endTimeStr;
-			vars["addr"] = addr;
-			vars["group"] = gTxt.empty() ? "" : (" (" + gTxt + ")");
-
-			if (settings.notifySoundEnabled)
+		// 2. Power-ON (restoration) alerts
+		if (profile.restoreNotificationsEnabled)
+		{
+			std::string mode = data.hasMultipleGroups ? profile.restoreNotifyGroupMode : "all";
+			std::vector<AlertEvent> rAlerts = ScheduleProcessor::findUpcomingRestoreAlerts(data.days, profile.restoreNotifyMinutesBefore, mode);
+			for (size_t i = 0; i < rAlerts.size(); i++)
 			{
-				soundPlayer.playAlert(false, settings.notifySoundFile);
+				std::string key = curIsoDate + "|" + profile.id + "|" + rAlerts[i].eventKey + "|" + std::to_string(profile.restoreNotifyMinutesBefore);
+				if (notifiedEventKeys.find(key) != notifiedEventKeys.end())
+				{
+					continue;
+				}
+				notifiedEventKeys.insert(key);
+
+				std::string gKey = !rAlerts[i].groupKey.empty() ? rAlerts[i].groupKey : data.groupKey;
+				std::string gLbl = !rAlerts[i].groupLabel.empty() ? rAlerts[i].groupLabel : data.groupLabel;
+				std::string gTxt = ScheduleProcessor::formatGroupLabelForLang(gKey, gLbl, settings.language);
+
+				std::map<std::string, std::string> vars;
+				vars["mins"] = std::to_string(rAlerts[i].minutesUntil);
+				vars["time"] = rAlerts[i].timeStr;
+				vars["addr"] = addr;
+				vars["group"] = gTxt.empty() ? "" : (" (" + gTxt + ")");
+
+				bool isNow = (rAlerts[i].minutesUntil == 0);
+				const char* title = isNow ? translator.get("notifRestoreNowTitle") : translator.get("notifRestoreTitle");
+				std::string body = translator.format(isNow ? "notifRestoreNowBody" : "notifRestoreBody", vars);
+
+				queueBalloon(
+					title,
+					body,
+					profile.restoreNotifySoundEnabled,
+					SoundPlayer::ALERT_RESTORE,
+					profile.restoreNotifySoundFile
+				);
 			}
-			trayMgr.showBalloon(translator.get("notifOutageTitle"), translator.format("notifOutageBody", vars));
 		}
 	}
 
-	// 2. Power-ON (restoration) alerts
-	if (settings.restoreNotificationsEnabled)
+	// Only prune keys from previous dates so currently-active alerts never re-fire
+	if (notifiedEventKeys.size() > 200)
 	{
-		std::string mode = scheduleData.hasMultipleGroups ? settings.restoreNotifyGroupMode : "all";
-		std::vector<AlertEvent> rAlerts = ScheduleProcessor::findUpcomingRestoreAlerts(scheduleData.days, settings.restoreNotifyMinutesBefore, mode);
-		for (size_t i = 0; i < rAlerts.size(); i++)
+		for (auto it = notifiedEventKeys.begin(); it != notifiedEventKeys.end(); )
 		{
-			std::string key = settings.region + "|" + addr + "|" + rAlerts[i].eventKey + "|" + std::to_string(settings.restoreNotifyMinutesBefore);
-			if (notifiedEventKeys.find(key) != notifiedEventKeys.end())
+			if (it->rfind(curIsoDate + "|", 0) != 0)
 			{
-				continue;
+				it = notifiedEventKeys.erase(it);
 			}
-			notifiedEventKeys.insert(key);
-
-			std::string gKey = !rAlerts[i].groupKey.empty() ? rAlerts[i].groupKey : scheduleData.groupKey;
-			std::string gLbl = !rAlerts[i].groupLabel.empty() ? rAlerts[i].groupLabel : scheduleData.groupLabel;
-			std::string gTxt = ScheduleProcessor::formatGroupLabelForLang(gKey, gLbl, settings.language);
-
-			std::map<std::string, std::string> vars;
-			vars["mins"] = std::to_string(rAlerts[i].minutesUntil);
-			vars["time"] = rAlerts[i].timeStr;
-			vars["addr"] = addr;
-			vars["group"] = gTxt.empty() ? "" : (" (" + gTxt + ")");
-
-			bool isNow = (rAlerts[i].minutesUntil == 0);
-			const char* title = isNow ? translator.get("notifRestoreNowTitle") : translator.get("notifRestoreTitle");
-			std::string body = translator.format(isNow ? "notifRestoreNowBody" : "notifRestoreBody", vars);
-
-			if (settings.restoreNotifySoundEnabled)
+			else
 			{
-				soundPlayer.playAlert(true, settings.restoreNotifySoundFile);
+				++it;
 			}
-			trayMgr.showBalloon(title, body);
 		}
-	}
-
-	if (notifiedEventKeys.size() > 80)
-	{
-		notifiedEventKeys.clear();
 	}
 }
 
 void DtekApp::checkPeriodicTasks()
 {
 	fetcher.tick();
+	pumpBalloonQueue();
+	pumpFetchQueue();
 
 	ULONGLONG now = GetTickCount64();
 
@@ -591,11 +754,20 @@ void DtekApp::checkPeriodicTasks()
 	if (now - lastNotifyCheckTick >= 20000ULL)
 	{
 		lastNotifyCheckTick = now;
-		if (!lastRawJson.empty() && hasConfig)
+		if (hasConfig)
 		{
-			std::string prevDisp = scheduleData.fetchedAtDisplay;
-			scheduleData = ScheduleProcessor::normalizeRawJson(lastRawJson, settings);
-			scheduleData.fetchedAtDisplay = prevDisp;
+			for (size_t i = 0; i < settings.addresses.size(); i++)
+			{
+				const AddressProfile& p = settings.addresses[i];
+				auto rawIt = rawJsonById.find(p.id);
+				if (rawIt != rawJsonById.end() && !rawIt->second.empty())
+				{
+					std::string prevDisp = schedulesById[p.id].fetchedAtDisplay;
+					schedulesById[p.id] = ScheduleProcessor::normalizeRawJson(rawIt->second, p);
+					schedulesById[p.id].fetchedAtDisplay = prevDisp;
+				}
+			}
+			updateTrayTooltip();
 		}
 		checkNotifications();
 	}
@@ -605,12 +777,12 @@ void DtekApp::checkPeriodicTasks()
 	{
 		resumeRefreshAtTick = 0;
 		lastAutoRefreshTick = now;
-		fetcher.requestSchedule(settings, true);
+		enqueueAllAddressesRefresh(true);
 		return;
 	}
 
 	// Automatic midnight rollover OR periodic background refresh
-	if (hasConfig && !fetcher.isBusy() && !ui.isModalOpen())
+	if (hasConfig && !fetcher.isBusy() && fetchQueue.empty() && !ui.isModalOpen())
 	{
 		std::string curDate = ScheduleProcessor::getCurrentKyivDateTime().isoDate;
 		bool midnightPassed = (!lastKnownKyivDate.empty() && curDate != lastKnownKyivDate);
@@ -620,7 +792,7 @@ void DtekApp::checkPeriodicTasks()
 		{
 			lastKnownKyivDate = curDate;
 			lastAutoRefreshTick = now;
-			fetcher.requestSchedule(settings, midnightPassed);
+			enqueueAllAddressesRefresh(midnightPassed);
 		}
 	}
 }
@@ -632,39 +804,53 @@ void DtekApp::setupCallbacks()
 		ui.setSyncStatus(stage, msg);
 	};
 
-	fetcher.onScheduleDone = [this](bool ok, const std::string& rawJson, const std::string& err)
+	fetcher.onScheduleDone = [this](const std::string& addrId, bool ok, const std::string& rawJson, const std::string& err)
 	{
 		lastAutoRefreshTick = GetTickCount64();
 		lastKnownKyivDate = ScheduleProcessor::getCurrentKyivDateTime().isoDate;
-		if (ok && !rawJson.empty())
+
+		int idx = settings.findAddressIndexById(addrId);
+		if (ok && !rawJson.empty() && idx >= 0)
 		{
 			resumeRetryCount = 0;
 			resumeRefreshAtTick = 0;
-			lastRawJson = rawJson;
-			scheduleData = ScheduleProcessor::normalizeRawJson(rawJson, settings);
-			settingsMgr.saveScheduleCache(settings, rawJson);
+			AddressProfile& profile = settings.addresses[(size_t)idx];
+			rawJsonById[addrId] = rawJson;
+			ScheduleData parsed = ScheduleProcessor::normalizeRawJson(rawJson, profile);
+			schedulesById[addrId] = parsed;
+			settingsMgr.saveScheduleCache(profile, rawJson);
 
-			if (!scheduleData.groupKey.empty() && scheduleData.groupKey != settings.fallbackGroup)
+			if (!parsed.groupKey.empty() && parsed.groupKey != profile.fallbackGroup)
 			{
-				settings.fallbackGroup = scheduleData.groupKey;
+				profile.fallbackGroup = parsed.groupKey;
 				settingsMgr.saveSettings(settings);
 			}
-			ui.onScheduleRefreshed(scheduleData);
-			ui.setSyncStatus("ready", "");
-			updateTrayTooltip();
-			checkScheduleChanges(scheduleData);
+			if (addrId == settings.activeAddress().id)
+			{
+				ui.onScheduleRefreshed(parsed);
+				updateTrayTooltip();
+			}
+			if (fetchQueue.empty())
+			{
+				ui.setSyncStatus("ready", "");
+			}
+			checkScheduleChanges(profile, parsed);
 			checkNotifications();
 		}
 		else if (!err.empty())
 		{
-			// After waking from sleep, Wi-Fi may still be reconnecting: retry up to 3 times
-			if (resumeRetryCount < 3)
+			if (resumeRetryCount < 2)
 			{
 				resumeRetryCount++;
-				resumeRefreshAtTick = GetTickCount64() + 10000ULL;
+				resumeRefreshAtTick = GetTickCount64() + 15000ULL;
 			}
+			// If offline/unreachable, clear remaining queued fetches so we don't spam errors
+			fetchQueue.clear();
 			ui.setSyncStatus("error", err);
 		}
+
+		// Continue with next queued address if any
+		pumpFetchQueue();
 	};
 
 	fetcher.onDirectoryDone = [this](bool ok, const AddressDirectory& dir, const std::string&)
@@ -678,14 +864,15 @@ void DtekApp::setupCallbacks()
 
 	fetcher.onHousesDone = [this](bool ok, const std::vector<std::string>& houses, const std::map<std::string, HouseGroupEntry>& groups, const std::string&)
 	{
-		ui.onHousesLoaded(ok, houses, groups, scheduleData);
+		ui.onHousesLoaded(ok, houses, groups, getActiveSchedule());
 	};
 
 	uiCallbacks.onRefresh = [this](bool forceReload)
 	{
 		if (hasConfig)
 		{
-			fetcher.requestSchedule(settings, forceReload);
+			resumeRetryCount = 0;
+			enqueueAllAddressesRefresh(forceReload);
 		}
 	};
 
@@ -694,13 +881,39 @@ void DtekApp::setupCallbacks()
 		fetcher.openLiveSite(regionId);
 	};
 
-	uiCallbacks.onSaveSettings = [this](const AppSettings& newCfg, bool addrChanged)
+	uiCallbacks.onSelectAddress = [this](int idx)
+	{
+		if (idx < 0 || idx >= (int)settings.addresses.size())
+		{
+			return;
+		}
+		settings.activeAddressIndex = idx;
+		settingsMgr.saveSettings(settings);
+		const AddressProfile& active = settings.activeAddress();
+		ui.onScheduleRefreshed(getActiveSchedule());
+		updateTrayTooltip();
+		if (active.isComplete() && schedulesById.find(active.id) == schedulesById.end())
+		{
+			enqueueSingleAddressRefresh(active.id, false);
+		}
+	};
+
+	uiCallbacks.onQuickSwitchTheme = [this](const std::string& themeName)
+	{
+		settings.theme = (themeName == "light") ? "light" : "dark";
+		ui.queueTheme(settings.theme);
+		settingsMgr.saveSettings(settings);
+	};
+
+	uiCallbacks.onSaveSettings = [this](const AppSettings& newCfg, bool anyAddrChanged)
 	{
 		int prevScale = settings.uiScalePercent;
+		AppSettings oldCfg = settings;
 		settings = newCfg;
+		settings.ensureAtLeastOneAddress();
 		hasConfig = settings.isComplete();
 		translator.setLanguage(settings.language);
-		ui.applyTheme(settings.theme);
+		ui.queueTheme(settings.theme);
 		if (settings.uiScalePercent != prevScale)
 		{
 			pendingRebuildScale = computeEffectiveScale(settings.uiScalePercent);
@@ -709,25 +922,53 @@ void DtekApp::setupCallbacks()
 		ui.setConfigPathDisplay(settingsMgr.getConfigPathUtf8());
 		notifiedEventKeys.clear();
 
-		if (addrChanged)
+		// Drop stale data for addresses whose location changed or were removed
+		std::set<std::string> validIds;
+		for (size_t i = 0; i < settings.addresses.size(); i++)
 		{
-			scheduleData = ScheduleData();
-			lastRawJson.clear();
-			hasScheduleBaseline = false;
-			baselineTodayDate.clear();
-			baselineTodaySig.clear();
-			baselineTomorrowDate.clear();
-			baselineTomorrowSig.clear();
+			const AddressProfile& np = settings.addresses[i];
+			validIds.insert(np.id);
+			int oldIdx = oldCfg.findAddressIndexById(np.id);
+			if (oldIdx >= 0)
+			{
+				const AddressProfile& op = oldCfg.addresses[(size_t)oldIdx];
+				if (op.region != np.region || op.city != np.city || op.street != np.street || op.house != np.house)
+				{
+					schedulesById.erase(np.id);
+					rawJsonById.erase(np.id);
+					baselinesById.erase(np.id);
+				}
+			}
 		}
+		for (auto it = schedulesById.begin(); it != schedulesById.end(); )
+		{
+			if (validIds.find(it->first) == validIds.end()) it = schedulesById.erase(it);
+			else ++it;
+		}
+		for (auto it = rawJsonById.begin(); it != rawJsonById.end(); )
+		{
+			if (validIds.find(it->first) == validIds.end()) it = rawJsonById.erase(it);
+			else ++it;
+		}
+		for (auto it = baselinesById.begin(); it != baselinesById.end(); )
+		{
+			if (validIds.find(it->first) == validIds.end()) it = baselinesById.erase(it);
+			else ++it;
+		}
+
+		ui.onScheduleRefreshed(getActiveSchedule());
+		updateTrayTooltip();
+
 		if (hasConfig)
 		{
-			fetcher.requestSchedule(settings, addrChanged);
+			resumeRetryCount = 0;
+			enqueueAllAddressesRefresh(anyAddrChanged);
 		}
 	};
 
 	uiCallbacks.onSwitchDisplayGroup = [this](const std::string& mode)
 	{
-		settings.displayGroupMode = mode;
+		settings.activeAddress().displayGroupMode = mode;
 		settingsMgr.saveSettings(settings);
 		updateTrayTooltip();
 	};
@@ -756,14 +997,18 @@ void DtekApp::setupCallbacks()
 		return SoundPlayer::openSoundFileDialog(hwnd, lang);
 	};
 
-	uiCallbacks.onTestNotification = [this](int alertKind, const AppSettings& previewCfg)
+	uiCallbacks.onTestNotification = [this](int alertKind, const AddressProfile& previewAddr, const std::string& lang)
 	{
-		sendTestNotification(alertKind, previewCfg);
+		sendTestNotification(alertKind, previewAddr, lang);
 	};
 
 	uiCallbacks.onModalOpenChanged = [this](bool opened)
 	{
 		fetcher.setKeepAlive(opened);
+		if (!opened)
+		{
+			pumpFetchQueue();
+		}
 	};
 
 	uiCallbacks.onUiScalePreview = [this](int scalePercent)
@@ -894,12 +1139,16 @@ LRESULT CALLBACK DtekApp::mainWndProc(HWND hWnd, UINT msg, WPARAM wp, LPARAM lp)
 		}
 		else if (cmd == TrayManager::CMD_REFRESH)
 		{
-			if (self->hasConfig) self->fetcher.requestSchedule(self->settings, true);
+			if (self->hasConfig)
+			{
+				self->resumeRetryCount = 0;
+				self->enqueueAllAddressesRefresh(true);
+			}
 		}
 		else if (cmd == TrayManager::CMD_SETTINGS)
 		{
 			self->showAndFocusWindow();
-			self->ui.openSettingsModal(self->settings, self->scheduleData, !self->hasConfig, self->uiCallbacks);
+			self->ui.openSettingsModal(self->settings, self->schedulesById, !self->hasConfig, self->uiCallbacks);
 		}
 		else if (cmd == TrayManager::CMD_EXIT)
 		{
@@ -954,7 +1203,7 @@ void DtekApp::renderFrame()
 	ImGui_ImplWin32_NewFrame();
 	ImGui::NewFrame();
 
-	ui.render(settings, scheduleData, translator, fetcher.isBusy(), hasConfig, uiCallbacks);
+	ui.render(settings, schedulesById, translator, fetcher.isBusy() || !fetchQueue.empty(), hasConfig, uiCallbacks);
 
 	ImGui::EndFrame();
 	d3dDevice->SetRenderState(D3DRS_ZENABLE, FALSE);
@@ -1107,22 +1356,30 @@ int DtekApp::run(HINSTANCE inst, bool startHiddenAutostart)
 		UpdateWindow(hwnd);
 	}
 
-	// Load cached schedule immediately while fresh fetch starts
+	// Load cached schedules for all addresses immediately while fresh fetch starts
 	if (hasConfig)
 	{
-		if (settingsMgr.loadScheduleCache(settings, lastRawJson))
+		for (size_t i = 0; i < settings.addresses.size(); i++)
 		{
-			scheduleData = ScheduleProcessor::normalizeRawJson(lastRawJson, settings);
-			recordScheduleBaseline(scheduleData);
-			ui.onScheduleRefreshed(scheduleData);
-			updateTrayTooltip();
+			const AddressProfile& p = settings.addresses[i];
+			if (!p.isComplete()) continue;
+			std::string cachedRaw;
+			if (settingsMgr.loadScheduleCache(p, cachedRaw))
+			{
+				rawJsonById[p.id] = cachedRaw;
+				ScheduleData parsed = ScheduleProcessor::normalizeRawJson(cachedRaw, p);
+				schedulesById[p.id] = parsed;
+				recordScheduleBaseline(p.id, parsed);
+			}
 		}
+		ui.onScheduleRefreshed(getActiveSchedule());
+		updateTrayTooltip();
 		lastAutoRefreshTick = GetTickCount64();
-		fetcher.requestSchedule(settings, false);
+		enqueueAllAddressesRefresh(false);
 	}
 	else
 	{
-		ui.openSettingsModal(settings, scheduleData, true, uiCallbacks);
+		ui.openSettingsModal(settings, schedulesById, true, uiCallbacks);
 	}
 
 	SetTimer(hwnd, TIMER_TICK_ID, 250, nullptr);
