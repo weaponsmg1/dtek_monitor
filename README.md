@@ -8,8 +8,6 @@
 
 A lightweight Windows desktop app that fetches power outage schedules directly from DTEK websites and shows them in a clean window without needing a browser. Works on **Windows 7 / 8 / 10 / 11**.
 
-> Looking for the previous Node.js version? It is preserved in the [`node.js`](https://github.com/weaponsmg1/dtek_monitor/tree/node.js) branch.
-
 ![DTEK Monitor](assets/screenshots/main-dark.png)
 
 ![DTEK Monitor Light & Multi-Group](assets/screenshots/main-light.png)

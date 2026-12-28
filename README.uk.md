@@ -8,8 +8,6 @@
 
 Невелика програма для Windows, яка тягне графіки відключень прямо з сайту ДТЕК і показує їх у зручному вікні без браузера. Працює на **Windows 7 / 8 / 10 / 11**.
 
-> Попередня версія на Node.js збережена у гілці [`node.js`](https://github.com/weaponsmg1/dtek_monitor/tree/node.js).
-
 ![DTEK Monitor](assets/screenshots/main-dark.png)
 
 ![DTEK Monitor Light & Multi-Group](assets/screenshots/main-light.png)
